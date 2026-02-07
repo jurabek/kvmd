@@ -1,0 +1,19 @@
+## Codebase Patterns
+- s6-overlay v3 services go in rootfs/etc/s6-overlay/s6-rc.d/<service>/
+- Each s6 longrun service needs: type, run files + touch user/contents.d/<service>
+- libvirtd depends on virtlogd via dependencies.d/
+
+# Ralph Progress Log
+Started: Sat Feb  7 11:54:43 PM CET 2026
+---
+
+## 2026-02-08 - US-001
+- Created Dockerfile with debian:bookworm-slim, QEMU/libvirt/dnsmasq/ovmf/virtinst, s6-overlay v3.2.0.2
+- Created s6 longrun service definitions for virtlogd and libvirtd (libvirtd depends on virtlogd)
+- Files changed: Dockerfile, rootfs/etc/s6-overlay/s6-rc.d/virtlogd/*, rootfs/etc/s6-overlay/s6-rc.d/libvirtd/*
+- **Learnings for future iterations:**
+  - s6-overlay v3 uses s6-rc.d service definitions (type=longrun, run script, dependencies.d/)
+  - Services registered by touching /etc/s6-overlay/s6-rc.d/user/contents.d/<service>
+  - virtlogd must run with -f flag (foreground) for s6 supervision
+  - libvirtd needs -f flag with config path for foreground mode
+---

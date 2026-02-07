@@ -1,0 +1,963 @@
+{
+  "project": "kvmd",
+  "branchName": "ralph/kvmd-kvm-docker-manager",
+  "description": "KVM Docker Manager for Unraid - Single Docker container running libvirt/QEMU/KVM with Go API and React frontend for VM lifecycle management",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Dockerfile and s6-overlay base image",
+      "description": "As a developer, I need the container foundation with Debian bookworm-slim, QEMU, libvirt, and s6-overlay so that all services can run.",
+      "acceptanceCriteria": [
+        "Dockerfile uses debian:bookworm-slim base",
+        "Installs qemu-system-x86, libvirt-daemon-system, dnsmasq, ovmf, virtinst",
+        "s6-overlay v3 installed and configured as entrypoint",
+        "s6 service definitions for libvirtd and virtlogd",
+        "docker build succeeds",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Container init scripts for default network and storage pool",
+      "description": "As a user, I want default NAT network and storage pool created on first boot so that VMs can be created immediately.",
+      "acceptanceCriteria": [
+        "s6 init script creates default NAT network (virbr0) if not exists",
+        "s6 init script creates default storage pool at /var/lib/kvmd/images if not exists",
+        "Creates /var/lib/kvmd/isos directory for ISO library",
+        "virsh list works inside running container",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "docker-compose.yml with required capabilities",
+      "description": "As a user, I want a docker-compose.yml so that I can run the container with one command.",
+      "acceptanceCriteria": [
+        "docker-compose.yml defines kvmd service",
+        "Maps /dev/kvm device",
+        "Adds NET_ADMIN and SYS_ADMIN capabilities",
+        "No --privileged flag",
+        "Exposes port 8080 for web UI",
+        "Mounts /var/lib/kvmd as persistent volume",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Go project scaffold with module and main.go",
+      "description": "As a developer, I need the Go project structure with module init, main.go, and basic HTTP server.",
+      "acceptanceCriteria": [
+        "go.mod initialized with module path",
+        "cmd/kvmd-api/main.go with basic HTTP server on :8080",
+        "internal/ directory structure: handler, service, libvirt",
+        "Health check endpoint GET /api/health returns 200",
+        "go build succeeds",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Libvirt connection manager",
+      "description": "As a developer, I need a Go package that connects to libvirtd via unix socket using digitalocean/go-libvirt.",
+      "acceptanceCriteria": [
+        "internal/libvirt/client.go wraps digitalocean/go-libvirt connection",
+        "Connect() establishes connection to /var/run/libvirt/libvirt-sock",
+        "Close() cleanly disconnects",
+        "Reconnect logic on connection loss",
+        "go build succeeds",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Host info API endpoint",
+      "description": "As a user, I want GET /api/host to return host hardware info and libvirt/QEMU versions.",
+      "acceptanceCriteria": [
+        "GET /api/host returns JSON with CPU model, core count, total RAM, available RAM",
+        "Returns libvirt version and QEMU version from libvirt connection",
+        "Returns KVM capability status (bool)",
+        "Returns storage pool usage (total/used/free bytes)",
+        "Proper error handling with HTTP status codes",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "VM list API endpoint",
+      "description": "As a user, I want GET /api/vms to list all VMs with basic info.",
+      "acceptanceCriteria": [
+        "GET /api/vms returns JSON array of VMs",
+        "Each VM includes: name, uuid, state, cpu count, ram bytes, vnc port",
+        "State is string: running, stopped, paused, shutoff",
+        "Empty array returned when no VMs exist",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "VM detail API endpoint",
+      "description": "As a user, I want GET /api/vms/:id to return full VM details.",
+      "acceptanceCriteria": [
+        "GET /api/vms/:id returns full VM detail JSON",
+        "Includes disk paths, network interfaces, IP addresses",
+        "Includes boot mode (BIOS/UEFI), display type (VNC/SPICE)",
+        "Returns 404 if VM not found",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "VM XML template generator",
+      "description": "As a developer, I need a Go package that generates libvirt domain XML from a VM creation spec.",
+      "acceptanceCriteria": [
+        "internal/libvirt/xml.go generates valid libvirt domain XML",
+        "Accepts struct with: name, cpu, ram, disk size, iso path, network, boot mode",
+        "Supports BIOS and UEFI boot (OVMF paths)",
+        "Sets VNC display with auto-port",
+        "Sets virtio disk and NIC",
+        "Generated XML validates against libvirt schema",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "VM create API endpoint",
+      "description": "As a user, I want POST /api/vms to create a VM from a JSON spec.",
+      "acceptanceCriteria": [
+        "POST /api/vms accepts JSON body with name, cpu, ram, disk_size, iso, network, boot_mode",
+        "Creates qcow2 disk image in storage pool",
+        "Generates domain XML and defines VM in libvirt",
+        "Returns created VM detail as JSON with 201 status",
+        "Validates required fields, returns 400 on invalid input",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "VM power actions API (start, stop, force-stop, reboot)",
+      "description": "As a user, I want to start, stop, and reboot VMs via API.",
+      "acceptanceCriteria": [
+        "POST /api/vms/:id/start starts a stopped VM, returns 200",
+        "POST /api/vms/:id/stop sends ACPI shutdown, returns 200",
+        "POST /api/vms/:id/force-stop force destroys VM, returns 200",
+        "POST /api/vms/:id/reboot reboots VM, returns 200",
+        "All return 404 if VM not found",
+        "All return 409 if invalid state transition (e.g. start already running)",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "VM pause/resume API",
+      "description": "As a user, I want to pause and resume VMs via API.",
+      "acceptanceCriteria": [
+        "POST /api/vms/:id/pause pauses a running VM, returns 200",
+        "POST /api/vms/:id/resume resumes a paused VM, returns 200",
+        "Returns 404 if VM not found",
+        "Returns 409 if invalid state transition",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "VM delete API endpoint",
+      "description": "As a user, I want DELETE /api/vms/:id to undefine and optionally delete disks.",
+      "acceptanceCriteria": [
+        "DELETE /api/vms/:id undefines VM from libvirt",
+        "Query param ?delete_disks=true also deletes associated disk images",
+        "Force stops VM if running before undefine",
+        "Returns 200 on success, 404 if not found",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Storage pools list and create API",
+      "description": "As a user, I want to list and create storage pools via API.",
+      "acceptanceCriteria": [
+        "GET /api/storage/pools returns pools with name, capacity, used, free bytes",
+        "POST /api/storage/pools creates directory-based pool (name, path)",
+        "Returns 409 if pool name already exists",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Storage volumes list, create, delete API",
+      "description": "As a user, I want to manage disk volumes in storage pools.",
+      "acceptanceCriteria": [
+        "GET /api/storage/volumes?pool=default lists volumes with name, size, format, allocation",
+        "POST /api/storage/volumes creates qcow2 volume with specified size in pool",
+        "DELETE /api/storage/volumes/:name?pool=default deletes volume",
+        "Returns 404 if pool or volume not found",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "ISO list and upload API",
+      "description": "As a user, I want to upload ISOs and list available ones.",
+      "acceptanceCriteria": [
+        "GET /api/storage/isos lists ISOs with name, size, modified date",
+        "POST /api/storage/isos/upload accepts multipart file upload",
+        "Upload saves to /var/lib/kvmd/isos/",
+        "Returns 400 if file is not .iso extension",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "ISO download from URL API",
+      "description": "As a user, I want to download ISOs from a URL asynchronously.",
+      "acceptanceCriteria": [
+        "POST /api/storage/isos/download accepts JSON with url and filename",
+        "Download runs async, returns 202 with download ID",
+        "GET /api/storage/isos/download/:id returns progress (bytes downloaded, total, percent)",
+        "Downloaded file saved to /var/lib/kvmd/isos/",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "Network list and create API",
+      "description": "As a user, I want to list and create virtual networks.",
+      "acceptanceCriteria": [
+        "GET /api/networks returns networks with name, type (NAT/bridge), subnet, DHCP range, active status",
+        "POST /api/networks creates NAT network with name, subnet, DHCP range",
+        "POST /api/networks creates bridge network with name and bridge interface",
+        "Returns 409 if network name already exists",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "Network delete and DHCP leases API",
+      "description": "As a user, I want to delete networks and view DHCP leases.",
+      "acceptanceCriteria": [
+        "DELETE /api/networks/:name removes network",
+        "Returns 409 if VMs are attached to network",
+        "GET /api/networks/:name/leases returns DHCP lease list",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-020",
+      "title": "Snapshot list and create API",
+      "description": "As a user, I want to create and list VM snapshots.",
+      "acceptanceCriteria": [
+        "GET /api/vms/:id/snapshots returns snapshots with name, timestamp, state",
+        "POST /api/vms/:id/snapshots creates snapshot with name and description",
+        "Returns 404 if VM not found",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-021",
+      "title": "Snapshot revert and delete API",
+      "description": "As a user, I want to revert to and delete VM snapshots.",
+      "acceptanceCriteria": [
+        "POST /api/vms/:id/snapshots/:name/revert reverts VM to snapshot",
+        "DELETE /api/vms/:id/snapshots/:name deletes snapshot",
+        "Returns 404 if VM or snapshot not found",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-022",
+      "title": "IOMMU groups and PCI devices API",
+      "description": "As a user, I want to see available IOMMU groups and PCI devices for GPU passthrough.",
+      "acceptanceCriteria": [
+        "GET /api/host/iommu returns IOMMU groups with devices",
+        "GET /api/host/pci returns PCI devices with vendor, device, driver binding status",
+        "Reads from /sys/kernel/iommu_groups/ and /sys/bus/pci/devices/",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-023",
+      "title": "VNC WebSocket proxy (websockify in Go)",
+      "description": "As a developer, I need a Go websockify proxy that bridges browser WebSocket to QEMU VNC socket.",
+      "acceptanceCriteria": [
+        "internal/proxy/websockify.go implements WebSocket-to-TCP proxy",
+        "GET /api/vms/:id/console upgrades to WebSocket and proxies to QEMU VNC port",
+        "Handles binary WebSocket frames",
+        "Closes proxy when either side disconnects",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-024",
+      "title": "WebSocket event bus for VM state changes",
+      "description": "As a user, I want real-time VM state updates via WebSocket.",
+      "acceptanceCriteria": [
+        "GET /api/ws upgrades to WebSocket",
+        "Emits JSON events: vm.state_changed, vm.created, vm.deleted",
+        "Event payload includes VM id, name, old state, new state",
+        "Supports multiple concurrent WebSocket clients",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 24,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-025",
+      "title": "WebSocket progress events for ISO operations",
+      "description": "As a user, I want progress updates for ISO uploads and downloads.",
+      "acceptanceCriteria": [
+        "WebSocket emits iso.upload.progress with filename, bytes, total, percent",
+        "WebSocket emits iso.download.progress with filename, bytes, total, percent",
+        "Events sent during active upload/download operations",
+        "Typecheck passes"
+      ],
+      "priority": 25,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-026",
+      "title": "OS templates data structure",
+      "description": "As a developer, I need OS template definitions that provide sensible defaults per OS type.",
+      "acceptanceCriteria": [
+        "internal/templates/os.go defines OS templates as Go structs",
+        "Templates for: Ubuntu, Debian, Windows 10, Windows 11, Fedora, Custom",
+        "Each template specifies: cpu count, ram, disk size, boot mode, virtio drivers needed",
+        "GET /api/templates returns list of available templates",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 26,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-027",
+      "title": "Cloud-init seed ISO generator",
+      "description": "As a developer, I need a package that generates cloud-init seed ISOs from user config.",
+      "acceptanceCriteria": [
+        "internal/cloudinit/seed.go generates ISO with meta-data and user-data files",
+        "Accepts: hostname, user, password, ssh_key, network config",
+        "Generates ISO using genisoimage/xorriso command",
+        "Saves seed ISO to /var/lib/kvmd/cloud-init/",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 27,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-028",
+      "title": "s6 service for kvmd-api Go server",
+      "description": "As a developer, I need s6-overlay to supervise the Go API server process.",
+      "acceptanceCriteria": [
+        "s6 service definition for kvmd-api in /etc/s6-overlay/s6-rc.d/",
+        "Service depends on libvirtd being ready",
+        "Dockerfile builds Go binary and copies to /usr/local/bin/kvmd-api",
+        "s6 restarts kvmd-api if it crashes",
+        "Typecheck passes"
+      ],
+      "priority": 28,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-029",
+      "title": "React project scaffold with Vite and TypeScript",
+      "description": "As a developer, I need the frontend project initialized with React, TypeScript, Vite, and Tailwind CSS.",
+      "acceptanceCriteria": [
+        "web/ directory with Vite + React + TypeScript project",
+        "Tailwind CSS configured",
+        "API client module with fetch wrapper pointing to /api",
+        "npm run build produces dist/ directory",
+        "Typecheck passes"
+      ],
+      "priority": 29,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-030",
+      "title": "Embed React SPA in Go binary",
+      "description": "As a developer, I need the Go server to serve the React SPA via embed.FS.",
+      "acceptanceCriteria": [
+        "Go server uses embed.FS to embed web/dist/ directory",
+        "GET / serves index.html",
+        "Static assets served from embedded filesystem",
+        "API routes take precedence over SPA fallback",
+        "go build succeeds with embedded assets",
+        "Typecheck passes"
+      ],
+      "priority": 30,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-031",
+      "title": "Frontend app shell with sidebar navigation",
+      "description": "As a user, I want a sidebar navigation with links to Dashboard, Virtual Machines, Storage, Networks, Settings.",
+      "acceptanceCriteria": [
+        "App layout with fixed sidebar and main content area",
+        "Sidebar links: Dashboard, Virtual Machines, Storage, Networks, Settings",
+        "React Router routes for each section",
+        "Active route highlighted in sidebar",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 31,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-032",
+      "title": "Dashboard page with system overview gauges",
+      "description": "As a user, I want the dashboard to show CPU, RAM, and storage usage gauges.",
+      "acceptanceCriteria": [
+        "Dashboard page fetches GET /api/host",
+        "Displays CPU usage, RAM usage, storage usage as gauge/progress components",
+        "Shows VM count by state (running/stopped/paused)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 32,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-033",
+      "title": "Top bar with live CPU and RAM usage",
+      "description": "As a user, I want the top bar to show live CPU and RAM usage.",
+      "acceptanceCriteria": [
+        "Top bar component polls GET /api/host every 5 seconds",
+        "Displays CPU usage percentage and RAM usage percentage",
+        "Updates without page refresh",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 33,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-034",
+      "title": "VM list page with table and state badges",
+      "description": "As a user, I want a table of VMs with name, state badge, OS, CPUs, RAM, IP, actions.",
+      "acceptanceCriteria": [
+        "VM list page fetches GET /api/vms",
+        "Table columns: name, state (colored badge), OS, CPUs, RAM, IP, actions",
+        "State badge colors: green=running, gray=stopped, yellow=paused",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 34,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-035",
+      "title": "VM list action buttons (start, stop, console, delete)",
+      "description": "As a user, I want action buttons on each VM row for start, stop, console, and delete.",
+      "acceptanceCriteria": [
+        "Start button calls POST /api/vms/:id/start",
+        "Stop button calls POST /api/vms/:id/stop",
+        "Console button navigates to console view",
+        "Delete button shows confirmation dialog then calls DELETE /api/vms/:id",
+        "Buttons disabled based on VM state (e.g. can't start running VM)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 35,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-036",
+      "title": "VM list search and filter",
+      "description": "As a user, I want to search VMs by name and filter by state.",
+      "acceptanceCriteria": [
+        "Search input filters VM list by name (client-side)",
+        "State filter dropdown: All, Running, Stopped, Paused",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 36,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-037",
+      "title": "VM list bulk select and bulk actions",
+      "description": "As a user, I want to select multiple VMs and bulk start/stop them.",
+      "acceptanceCriteria": [
+        "Checkbox on each row for selection",
+        "Select all checkbox in header",
+        "Bulk action bar appears when VMs selected: Start Selected, Stop Selected",
+        "Bulk actions call respective API endpoints for each selected VM",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 37,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-038",
+      "title": "VM list real-time state updates via WebSocket",
+      "description": "As a user, I want VM state badges to update in real-time.",
+      "acceptanceCriteria": [
+        "VM list page connects to GET /api/ws",
+        "On vm.state_changed event, updates affected VM's state badge",
+        "On vm.created event, adds new VM to list",
+        "On vm.deleted event, removes VM from list",
+        "Auto-reconnects on WebSocket disconnect",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 38,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-039",
+      "title": "VM create wizard - Step 1: Name and OS template",
+      "description": "As a user, I want the first step of VM creation to set name and select OS template.",
+      "acceptanceCriteria": [
+        "Multi-step wizard component with step indicator",
+        "Step 1: text input for VM name, grid of OS template cards",
+        "Templates fetched from GET /api/templates",
+        "Selecting template auto-fills subsequent steps with defaults",
+        "Next button disabled until name entered and template selected",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 39,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-040",
+      "title": "VM create wizard - Step 2: CPU and RAM",
+      "description": "As a user, I want to configure CPU and RAM for the new VM.",
+      "acceptanceCriteria": [
+        "Step 2: CPU count slider/input (1 to host max)",
+        "RAM slider/input (512MB to host max, step 512MB)",
+        "Pre-filled from OS template defaults",
+        "User can override values",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 40,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-041",
+      "title": "VM create wizard - Step 3: Disk configuration",
+      "description": "As a user, I want to configure disk size and storage pool.",
+      "acceptanceCriteria": [
+        "Step 3: disk size input in GB",
+        "Storage pool dropdown (fetched from GET /api/storage/pools)",
+        "Format fixed to qcow2",
+        "Pre-filled from OS template defaults",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 41,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-042",
+      "title": "VM create wizard - Step 4: Network",
+      "description": "As a user, I want to select network for the new VM.",
+      "acceptanceCriteria": [
+        "Step 4: network dropdown (fetched from GET /api/networks)",
+        "Shows network type (NAT/bridge) next to name",
+        "NIC model selection (virtio default)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 42,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-043",
+      "title": "VM create wizard - Step 5: Boot and ISO",
+      "description": "As a user, I want to select ISO and boot mode.",
+      "acceptanceCriteria": [
+        "Step 5: ISO dropdown (fetched from GET /api/storage/isos)",
+        "Boot mode toggle: BIOS / UEFI",
+        "Pre-filled from OS template defaults",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 43,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-044",
+      "title": "VM create wizard - Step 6: Review and create",
+      "description": "As a user, I want to review all settings and create the VM.",
+      "acceptanceCriteria": [
+        "Step 6: summary of all selected options",
+        "Create button calls POST /api/vms with full spec",
+        "Shows loading state during creation",
+        "On success, navigates to VM detail page",
+        "On error, shows error message",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 44,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-045",
+      "title": "VM detail page - Overview tab",
+      "description": "As a user, I want a VM detail overview showing state, uptime, CPU/RAM, IPs.",
+      "acceptanceCriteria": [
+        "VM detail page fetches GET /api/vms/:id",
+        "Overview tab: state badge, uptime, CPU cores, RAM, IP addresses",
+        "Open Console button links to console tab",
+        "Power action buttons (start/stop/reboot/pause/resume)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 45,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-046",
+      "title": "VM detail page - Hardware tab (view and edit)",
+      "description": "As a user, I want to view and edit VM hardware config when stopped.",
+      "acceptanceCriteria": [
+        "Hardware tab shows: CPU, RAM, disks, NICs, boot order, display type",
+        "Edit button enables inline editing (only when VM is stopped)",
+        "Save applies changes by updating VM XML via API",
+        "Disabled with tooltip when VM is running",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 46,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-047",
+      "title": "VM detail page - Snapshots tab",
+      "description": "As a user, I want to manage snapshots from the VM detail page.",
+      "acceptanceCriteria": [
+        "Snapshots tab fetches GET /api/vms/:id/snapshots",
+        "Lists snapshots with name, timestamp, state",
+        "Create snapshot button with name/description form",
+        "Revert button with confirmation dialog",
+        "Delete button with confirmation dialog",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 47,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-048",
+      "title": "VM detail page - Console tab with noVNC",
+      "description": "As a user, I want embedded noVNC console in the VM detail page.",
+      "acceptanceCriteria": [
+        "Console tab connects to GET /api/vms/:id/console WebSocket",
+        "noVNC client renders VM display in canvas",
+        "Fullscreen toggle button",
+        "Send Ctrl+Alt+Del button",
+        "Connection status indicator (connected/disconnected/connecting)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 48,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-049",
+      "title": "Storage page - Pools list and create",
+      "description": "As a user, I want to view storage pools and create new ones.",
+      "acceptanceCriteria": [
+        "Storage page fetches GET /api/storage/pools",
+        "Pool cards with name, capacity bar (used/total)",
+        "Create pool dialog: name, path inputs",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 49,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-050",
+      "title": "Storage page - Volumes list, create, delete",
+      "description": "As a user, I want to manage volumes within a storage pool.",
+      "acceptanceCriteria": [
+        "Clicking pool shows volume list (GET /api/storage/volumes?pool=name)",
+        "Volume table: name, size, format, allocation",
+        "Create volume dialog: name, size",
+        "Delete volume with confirmation",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 50,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-051",
+      "title": "Storage page - ISO library tab",
+      "description": "As a user, I want to manage ISOs with upload and download.",
+      "acceptanceCriteria": [
+        "ISO library tab lists ISOs (GET /api/storage/isos)",
+        "Upload via drag-drop zone or file picker (POST /api/storage/isos/upload)",
+        "Upload progress bar",
+        "Download from URL dialog (POST /api/storage/isos/download)",
+        "Delete ISO with confirmation",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 51,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-052",
+      "title": "Network page - List, create, delete networks",
+      "description": "As a user, I want to manage virtual networks from the UI.",
+      "acceptanceCriteria": [
+        "Network page fetches GET /api/networks",
+        "Network table: name, type, subnet, DHCP range, status, VM count",
+        "Create NAT network dialog: name, subnet, DHCP range",
+        "Create bridge network dialog: name, bridge interface",
+        "Delete network with confirmation (blocked if VMs attached)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 52,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-053",
+      "title": "Network page - DHCP leases view",
+      "description": "As a user, I want to see DHCP leases per network.",
+      "acceptanceCriteria": [
+        "Clicking network shows DHCP leases (GET /api/networks/:name/leases)",
+        "Lease table: hostname, MAC, IP, expiry",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 53,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-054",
+      "title": "Settings page",
+      "description": "As a user, I want to see container and libvirt configuration on the settings page.",
+      "acceptanceCriteria": [
+        "Settings page fetches GET /api/host",
+        "Shows libvirt version, QEMU version, KVM status",
+        "Shows container resource limits",
+        "Shows connected devices (/dev/kvm, /dev/vfio/*)",
+        "Log viewer: last 100 lines with auto-scroll",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 54,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-055",
+      "title": "Dark and light theme toggle",
+      "description": "As a user, I want to switch between dark and light themes.",
+      "acceptanceCriteria": [
+        "Theme toggle button in sidebar or top bar",
+        "Dark and light CSS themes via Tailwind dark mode",
+        "Theme preference persisted in localStorage",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 55,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-056",
+      "title": "GPU passthrough UI",
+      "description": "As a user, I want to attach PCI/GPU devices to VMs from the UI.",
+      "acceptanceCriteria": [
+        "VM hardware tab shows 'Add PCI Device' button",
+        "Dialog fetches GET /api/host/iommu and shows IOMMU groups",
+        "User selects PCI device to attach",
+        "Warning shown when IOMMU group has multiple devices",
+        "For NVIDIA GPUs: note about kvm=off and hv_vendor_id=null flags",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 56,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-057",
+      "title": "Cloud-init section in VM create wizard",
+      "description": "As a user, I want optional cloud-init config in the VM create wizard.",
+      "acceptanceCriteria": [
+        "Optional cloud-init section between boot step and review step",
+        "Fields: hostname, user, password, SSH key (textarea), network config toggle",
+        "When filled, backend generates seed ISO and attaches as secondary CD-ROM",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 57,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-058",
+      "title": "VM templates - Save as template",
+      "description": "As a user, I want to save a VM config as a reusable template.",
+      "acceptanceCriteria": [
+        "POST /api/templates accepts template definition (cpu, ram, disk, network, boot, os_type)",
+        "GET /api/templates returns user-created templates alongside built-in ones",
+        "'Save as template' button on VM detail page extracts config and calls API",
+        "Templates stored as JSON files in /var/lib/kvmd/templates/",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 58,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-059",
+      "title": "VM clone from template",
+      "description": "As a user, I want to clone a new VM from a saved template.",
+      "acceptanceCriteria": [
+        "VM create wizard shows user templates alongside OS templates in step 1",
+        "Selecting user template pre-fills all wizard steps",
+        "User can override any value before creating",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 59,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-060",
+      "title": "NAT port forwarding API and UI",
+      "description": "As a user, I want to configure port forwarding rules for NAT networks.",
+      "acceptanceCriteria": [
+        "POST /api/networks/:name/forwards creates port forward rule (host_port, vm_ip, vm_port, protocol)",
+        "GET /api/networks/:name/forwards lists forwarding rules",
+        "DELETE /api/networks/:name/forwards/:id removes rule",
+        "Network detail UI shows forwarding rules table with add/delete",
+        "Tests pass",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 60,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

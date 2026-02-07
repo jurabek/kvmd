@@ -1,0 +1,2 @@
+#!/command/execlineb -P
+/usr/sbin/libvirtd -f /etc/libvirt/libvirtd.conf
