@@ -9,9 +9,11 @@ import (
 )
 
 type mockVMLibvirt struct {
-	listDomains func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
-	domainInfo  func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
-	domainXML   func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
+	listDomains   func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
+	domainInfo    func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
+	domainXML     func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
+	domainLookup  func(golibvirt.UUID) (golibvirt.Domain, error)
+	domainIfAddrs func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {
@@ -26,9 +28,40 @@ func (m *mockVMLibvirt) DomainGetXMLDesc(dom golibvirt.Domain, flags golibvirt.D
 	return m.domainXML(dom, flags)
 }
 
+func (m *mockVMLibvirt) DomainLookupByUUID(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+	if m.domainLookup != nil {
+		return m.domainLookup(uuid)
+	}
+	return golibvirt.Domain{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainInterfaceAddresses(dom golibvirt.Domain, source uint32, flags uint32) ([]golibvirt.DomainInterface, error) {
+	if m.domainIfAddrs != nil {
+		return m.domainIfAddrs(dom, source, flags)
+	}
+	return nil, errors.New("not implemented")
+}
+
 func testUUID() golibvirt.UUID {
 	return golibvirt.UUID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10}
 }
+
+const testDomainXML = `<domain>
+  <os><loader type="pflash">/usr/share/OVMF/OVMF_CODE.fd</loader></os>
+  <devices>
+    <disk type="file" device="disk">
+      <driver type="qcow2"/>
+      <source file="/var/lib/kvmd/images/test.qcow2"/>
+      <target bus="virtio"/>
+    </disk>
+    <interface type="network">
+      <mac address="52:54:00:aa:bb:cc"/>
+      <source network="default"/>
+      <model type="virtio"/>
+    </interface>
+    <graphics type="vnc" port="5900"/>
+  </devices>
+</domain>`
 
 func newVMDefaultMock() *mockVMLibvirt {
 	return &mockVMLibvirt{
@@ -269,6 +302,231 @@ func TestParseVNCPort(t *testing.T) {
 			got := parseVNCPort(tt.xml)
 			if got != tt.want {
 				t.Errorf("parseVNCPort() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetVM_success(t *testing.T) {
+	t.Parallel()
+	mock := newVMDefaultMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: 1}, nil
+	}
+	mock.domainXML = func(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error) {
+		return testDomainXML, nil
+	}
+	mock.domainIfAddrs = func(dom golibvirt.Domain, source uint32, flags uint32) ([]golibvirt.DomainInterface, error) {
+		return []golibvirt.DomainInterface{
+			{
+				Name:   "vnet0",
+				Hwaddr: golibvirt.OptString{"52:54:00:aa:bb:cc"},
+				Addrs: []golibvirt.DomainIPAddr{
+					{Addr: "192.168.122.100", Prefix: 24},
+				},
+			},
+		}, nil
+	}
+	svc := NewVMService(mock)
+
+	vm, err := svc.GetVM(context.Background(), "01020304-0506-0708-090a-0b0c0d0e0f10")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if vm.Name != "test-vm" {
+		t.Errorf("expected name test-vm, got %q", vm.Name)
+	}
+	if vm.State != VMStateRunning {
+		t.Errorf("expected state running, got %q", vm.State)
+	}
+	if vm.BootMode != "uefi" {
+		t.Errorf("expected boot_mode uefi, got %q", vm.BootMode)
+	}
+	if vm.DisplayType != "vnc" {
+		t.Errorf("expected display_type vnc, got %q", vm.DisplayType)
+	}
+	if vm.VNCPort != 5900 {
+		t.Errorf("expected vnc port 5900, got %d", vm.VNCPort)
+	}
+	if len(vm.Disks) != 1 {
+		t.Fatalf("expected 1 disk, got %d", len(vm.Disks))
+	}
+	if vm.Disks[0].Path != "/var/lib/kvmd/images/test.qcow2" {
+		t.Errorf("expected disk path, got %q", vm.Disks[0].Path)
+	}
+	if vm.Disks[0].Format != "qcow2" {
+		t.Errorf("expected format qcow2, got %q", vm.Disks[0].Format)
+	}
+	if vm.Disks[0].Bus != "virtio" {
+		t.Errorf("expected bus virtio, got %q", vm.Disks[0].Bus)
+	}
+	if len(vm.NICs) != 1 {
+		t.Fatalf("expected 1 nic, got %d", len(vm.NICs))
+	}
+	if vm.NICs[0].MAC != "52:54:00:aa:bb:cc" {
+		t.Errorf("expected mac, got %q", vm.NICs[0].MAC)
+	}
+	if vm.NICs[0].Network != "default" {
+		t.Errorf("expected network default, got %q", vm.NICs[0].Network)
+	}
+	if vm.NICs[0].Model != "virtio" {
+		t.Errorf("expected model virtio, got %q", vm.NICs[0].Model)
+	}
+	if len(vm.IPs) != 1 || vm.IPs[0] != "192.168.122.100" {
+		t.Errorf("expected ip 192.168.122.100, got %v", vm.IPs)
+	}
+}
+
+func TestGetVM_notFound(t *testing.T) {
+	t.Parallel()
+	mock := newVMDefaultMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("domain not found")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.GetVM(context.Background(), "01020304-0506-0708-090a-0b0c0d0e0f10")
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestGetVM_invalidUUID(t *testing.T) {
+	t.Parallel()
+	mock := newVMDefaultMock()
+	svc := NewVMService(mock)
+
+	_, err := svc.GetVM(context.Background(), "not-a-uuid")
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestGetVM_noIPs(t *testing.T) {
+	t.Parallel()
+	mock := newVMDefaultMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: 1}, nil
+	}
+	mock.domainXML = func(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error) {
+		return testDomainXML, nil
+	}
+	mock.domainIfAddrs = func(dom golibvirt.Domain, source uint32, flags uint32) ([]golibvirt.DomainInterface, error) {
+		return nil, errors.New("agent not running")
+	}
+	svc := NewVMService(mock)
+
+	vm, err := svc.GetVM(context.Background(), "01020304-0506-0708-090a-0b0c0d0e0f10")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vm.IPs != nil {
+		t.Errorf("expected nil ips, got %v", vm.IPs)
+	}
+}
+
+func TestGetVM_biosBootMode(t *testing.T) {
+	t.Parallel()
+	mock := newVMDefaultMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: 1}, nil
+	}
+	mock.domainXML = func(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error) {
+		return `<domain><os></os><devices><graphics type="vnc" port="5900"/></devices></domain>`, nil
+	}
+	svc := NewVMService(mock)
+
+	vm, err := svc.GetVM(context.Background(), "01020304-0506-0708-090a-0b0c0d0e0f10")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vm.BootMode != "bios" {
+		t.Errorf("expected boot_mode bios, got %q", vm.BootMode)
+	}
+}
+
+func TestParseVMDetail(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		xml         string
+		bootMode    string
+		displayType string
+		diskCount   int
+		nicCount    int
+	}{
+		{
+			name:        "full domain",
+			xml:         testDomainXML,
+			bootMode:    "uefi",
+			displayType: "vnc",
+			diskCount:   1,
+			nicCount:    1,
+		},
+		{
+			name:        "bios no devices",
+			xml:         `<domain><os></os><devices></devices></domain>`,
+			bootMode:    "bios",
+			displayType: "none",
+			diskCount:   0,
+			nicCount:    0,
+		},
+		{
+			name:        "spice display",
+			xml:         `<domain><devices><graphics type="spice" port="5901"/></devices></domain>`,
+			bootMode:    "bios",
+			displayType: "spice",
+			diskCount:   0,
+			nicCount:    0,
+		},
+		{
+			name:        "invalid xml",
+			xml:         "not xml",
+			bootMode:    "bios",
+			displayType: "none",
+			diskCount:   0,
+			nicCount:    0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result := parseVMDetail(tt.xml)
+			if result.bootMode != tt.bootMode {
+				t.Errorf("bootMode = %q, want %q", result.bootMode, tt.bootMode)
+			}
+			if result.displayType != tt.displayType {
+				t.Errorf("displayType = %q, want %q", result.displayType, tt.displayType)
+			}
+			if len(result.disks) != tt.diskCount {
+				t.Errorf("disk count = %d, want %d", len(result.disks), tt.diskCount)
+			}
+			if len(result.nics) != tt.nicCount {
+				t.Errorf("nic count = %d, want %d", len(result.nics), tt.nicCount)
+			}
+		})
+	}
+}
+
+func TestParseUUID(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{name: "valid", input: "01020304-0506-0708-090a-0b0c0d0e0f10", wantErr: false},
+		{name: "too short", input: "0102", wantErr: true},
+		{name: "invalid hex", input: "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz", wantErr: true},
+		{name: "empty", input: "", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := parseUUID(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("parseUUID(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
 			}
 		})
 	}

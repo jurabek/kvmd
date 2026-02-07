@@ -10,6 +10,21 @@
 - Health handler in internal/handler/, route registration via AddXxxRoute(mux) pattern
 - Libvirt client wrapper in internal/libvirt/client.go uses digitalocean/go-libvirt with NewWithDialer
 - Libvirt reconnect uses exponential backoff (1s base, 30s max, 2x multiplier)
+- Service layer in internal/service/, define consumer-side interface for go-libvirt methods
+- go-libvirt versions encoded as uint64: major*1000000 + minor*1000 + micro
+- go-libvirt NodeGetInfo returns memory in KB, storage methods return bytes
+- go-libvirt NodeGetInfo model is [32]int8 array, needs byte conversion
+- AddXxxRoute(mux, svc) pattern when handler needs a service dependency
+- go-libvirt ConnectListAllDomains(-1, 0) lists all domains (active+inactive)
+- go-libvirt DomainGetInfo returns memory in KiB, needs *1024 for bytes
+- go-libvirt Domain.UUID is [16]byte, format manually to string
+- go-libvirt DomainState constants: Running=1, Paused=3, Shutoff=5
+- VNC port parsed from domain XML: devices > graphics[@type=vnc]/@port
+- DomainLookupByUUID takes golibvirt.UUID ([16]byte), parse from hex string manually
+- DomainInterfaceAddresses(dom, SrcLease, 0) returns IPs from DHCP leases; fails if no agent/leases
+- Domain XML OS loader type="pflash" indicates UEFI boot mode
+- Disk info from domain XML: disk > source[@file], driver[@type], target[@bus]
+- NIC info from domain XML: interface > mac[@address], source[@network], model[@type]
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -72,4 +87,50 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - lv.Disconnected() returns channel closed on connection loss - use for reconnect monitoring
   - lv.IsConnected() for non-blocking status check
   - NewWithDialer creates fresh instance needed for reconnection (can't reuse after disconnect)
+---
+
+## 2026-02-08 - US-006
+- Created internal/service/host.go with HostService wrapping go-libvirt calls for host info
+- Created internal/handler/host.go with GET /api/host endpoint returning JSON
+- Returns CPU model, core count, total/free RAM, libvirt/QEMU versions, KVM capability, storage pool usage
+- Consumer-side interface `hostInfoProvider` for go-libvirt methods, `hostInfoGetter` for handler->service
+- Wired up in main.go with libvirt client connection and signal handling
+- Fixed pre-existing errcheck lint issue in health.go
+- Files changed: internal/service/host.go, internal/service/host_test.go, internal/handler/host.go, internal/handler/host_test.go, cmd/kvmd-api/main.go, internal/handler/health.go
+- **Learnings for future iterations:**
+  - go-libvirt NodeGetInfo returns [32]int8 for model - needs byte-by-byte conversion to string
+  - go-libvirt versions are uint64: major*1000000 + minor*1000 + micro
+  - NodeGetInfo memory is in KB, NodeGetFreeMemory returns bytes - need to normalize
+  - ConnectGetCapabilities returns XML string - check for "kvm" substring for KVM support
+  - StoragePoolGetInfo needs StoragePool struct from StoragePoolLookupByName first
+  - ConnectListStoragePools only returns active pools
+---
+
+## 2026-02-08 - US-007
+- Created internal/service/vm.go with VMService wrapping go-libvirt domain calls
+- Created internal/handler/vm.go with GET /api/vms endpoint returning JSON array
+- Returns name, uuid, state (running/stopped/paused/shutoff), cpu_count, ram_bytes, vnc_port
+- Consumer-side interface `vmDomainLister` for go-libvirt methods, `vmLister` for handler->service
+- Wired up in main.go
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - ConnectListAllDomains(-1, 0) returns all domains regardless of state
+  - DomainGetInfo returns memory in KiB - multiply by 1024 for bytes
+  - Domain.UUID is golibvirt.UUID ([16]byte) - format manually with hex groups
+  - VNC port from domain XML via xml.Unmarshal into minimal struct
+  - XML parse failure for VNC port is non-fatal, returns -1
+---
+
+## 2026-02-08 - US-008
+- Created GET /api/vms/{id} endpoint returning full VM detail JSON
+- VMDetail struct with disks, NICs, IPs, boot mode (bios/uefi), display type (vnc/spice/none)
+- DomainLookupByUUID for lookup, DomainInterfaceAddresses for IPs, full XML parsing for hardware details
+- 404 on invalid UUID or domain not found, 500 on other errors
+- Extended vmDomainProvider interface (renamed from vmDomainLister) with 2 new methods
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - DomainLookupByUUID takes [16]byte UUID - parse from hex string by stripping dashes
+  - DomainInterfaceAddresses with SrcLease (0) for DHCP-based IPs; non-fatal if fails
+  - OS loader type="pflash" in domain XML = UEFI boot
+  - Handler interface renamed from vmLister to vmService when adding methods
 ---
