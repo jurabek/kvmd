@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,9 +14,13 @@ import (
 )
 
 type mockVMService struct {
-	listVMs  func(ctx context.Context) ([]service.VMSummary, error)
-	getVM    func(ctx context.Context, id string) (*service.VMDetail, error)
-	createVM func(ctx context.Context, req service.CreateVMRequest) (*service.VMDetail, error)
+	listVMs     func(ctx context.Context) ([]service.VMSummary, error)
+	getVM       func(ctx context.Context, id string) (*service.VMDetail, error)
+	createVM    func(ctx context.Context, req service.CreateVMRequest) (*service.VMDetail, error)
+	startVM     func(ctx context.Context, id string) error
+	stopVM      func(ctx context.Context, id string) error
+	forceStopVM func(ctx context.Context, id string) error
+	rebootVM    func(ctx context.Context, id string) error
 }
 
 func (m *mockVMService) ListVMs(ctx context.Context) ([]service.VMSummary, error) {
@@ -34,6 +39,34 @@ func (m *mockVMService) CreateVM(ctx context.Context, req service.CreateVMReques
 		return m.createVM(ctx, req)
 	}
 	return nil, errors.New("not implemented")
+}
+
+func (m *mockVMService) StartVM(ctx context.Context, id string) error {
+	if m.startVM != nil {
+		return m.startVM(ctx, id)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMService) StopVM(ctx context.Context, id string) error {
+	if m.stopVM != nil {
+		return m.stopVM(ctx, id)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMService) ForceStopVM(ctx context.Context, id string) error {
+	if m.forceStopVM != nil {
+		return m.forceStopVM(ctx, id)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMService) RebootVM(ctx context.Context, id string) error {
+	if m.rebootVM != nil {
+		return m.rebootVM(ctx, id)
+	}
+	return errors.New("not implemented")
 }
 
 func newHandlerMock() *mockVMService {
@@ -331,5 +364,151 @@ func TestCreateVM_serviceError(t *testing.T) {
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+	}
+}
+
+func testPowerAction(t *testing.T, method, path string, mockFn func(*mockVMService), wantStatus int) {
+	t.Helper()
+	mock := newHandlerMock()
+	mockFn(mock)
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(method, path, nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != wantStatus {
+		t.Errorf("expected status %d, got %d", wantStatus, rec.Code)
+	}
+}
+
+func TestStartVM_handler_success(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/start", func(m *mockVMService) {
+		m.startVM = func(ctx context.Context, id string) error { return nil }
+	}, http.StatusOK)
+}
+
+func TestStartVM_handler_notFound(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/start", func(m *mockVMService) {
+		m.startVM = func(ctx context.Context, id string) error { return service.ErrVMNotFound }
+	}, http.StatusNotFound)
+}
+
+func TestStartVM_handler_conflict(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/start", func(m *mockVMService) {
+		m.startVM = func(ctx context.Context, id string) error {
+			return fmt.Errorf("%w: vm is already running", service.ErrInvalidTransition)
+		}
+	}, http.StatusConflict)
+}
+
+func TestStartVM_handler_internalError(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/start", func(m *mockVMService) {
+		m.startVM = func(ctx context.Context, id string) error { return errors.New("libvirt error") }
+	}, http.StatusInternalServerError)
+}
+
+func TestStopVM_handler_success(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/stop", func(m *mockVMService) {
+		m.stopVM = func(ctx context.Context, id string) error { return nil }
+	}, http.StatusOK)
+}
+
+func TestStopVM_handler_notFound(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/stop", func(m *mockVMService) {
+		m.stopVM = func(ctx context.Context, id string) error { return service.ErrVMNotFound }
+	}, http.StatusNotFound)
+}
+
+func TestStopVM_handler_conflict(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/stop", func(m *mockVMService) {
+		m.stopVM = func(ctx context.Context, id string) error {
+			return fmt.Errorf("%w: vm is not running", service.ErrInvalidTransition)
+		}
+	}, http.StatusConflict)
+}
+
+func TestForceStopVM_handler_success(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/force-stop", func(m *mockVMService) {
+		m.forceStopVM = func(ctx context.Context, id string) error { return nil }
+	}, http.StatusOK)
+}
+
+func TestForceStopVM_handler_notFound(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/force-stop", func(m *mockVMService) {
+		m.forceStopVM = func(ctx context.Context, id string) error { return service.ErrVMNotFound }
+	}, http.StatusNotFound)
+}
+
+func TestForceStopVM_handler_conflict(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/force-stop", func(m *mockVMService) {
+		m.forceStopVM = func(ctx context.Context, id string) error {
+			return fmt.Errorf("%w: vm is not running", service.ErrInvalidTransition)
+		}
+	}, http.StatusConflict)
+}
+
+func TestRebootVM_handler_success(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/reboot", func(m *mockVMService) {
+		m.rebootVM = func(ctx context.Context, id string) error { return nil }
+	}, http.StatusOK)
+}
+
+func TestRebootVM_handler_notFound(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/reboot", func(m *mockVMService) {
+		m.rebootVM = func(ctx context.Context, id string) error { return service.ErrVMNotFound }
+	}, http.StatusNotFound)
+}
+
+func TestRebootVM_handler_conflict(t *testing.T) {
+	t.Parallel()
+	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/reboot", func(m *mockVMService) {
+		m.rebootVM = func(ctx context.Context, id string) error {
+			return fmt.Errorf("%w: vm is not running", service.ErrInvalidTransition)
+		}
+	}, http.StatusConflict)
+}
+
+func TestStartVM_handler_responseBody(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.startVM = func(ctx context.Context, id string) error { return nil }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/start", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	ct := rec.Header().Get("Content-Type")
+	if ct != "application/json" {
+		t.Errorf("expected Content-Type application/json, got %q", ct)
+	}
+
+	var resp map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp["status"] != "ok" {
+		t.Errorf("expected status ok, got %q", resp["status"])
 	}
 }

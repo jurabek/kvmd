@@ -95,6 +95,10 @@ type vmDomainProvider interface {
 	DomainLookupByUUID(UUID golibvirt.UUID) (golibvirt.Domain, error)
 	DomainInterfaceAddresses(dom golibvirt.Domain, source uint32, flags uint32) ([]golibvirt.DomainInterface, error)
 	DomainDefineXML(XML string) (golibvirt.Domain, error)
+	DomainCreate(Dom golibvirt.Domain) error
+	DomainShutdown(Dom golibvirt.Domain) error
+	DomainDestroy(Dom golibvirt.Domain) error
+	DomainReboot(Dom golibvirt.Domain, Flags golibvirt.DomainRebootFlagValues) error
 	StoragePoolLookupByName(Name string) (golibvirt.StoragePool, error)
 	StorageVolCreateXML(Pool golibvirt.StoragePool, XML string, Flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 }
@@ -139,8 +143,9 @@ func (s *VMService) ListVMs(ctx context.Context) ([]VMSummary, error) {
 }
 
 var (
-	ErrVMNotFound    = errors.New("vm not found")
-	ErrInvalidInput  = errors.New("invalid input")
+	ErrVMNotFound        = errors.New("vm not found")
+	ErrInvalidInput      = errors.New("invalid input")
+	ErrInvalidTransition = errors.New("invalid state transition")
 )
 
 func (s *VMService) CreateVM(ctx context.Context, req CreateVMRequest) (*VMDetail, error) {
@@ -242,6 +247,92 @@ func (s *VMService) GetVM(ctx context.Context, id string) (*VMDetail, error) {
 	}, nil
 }
 
+func (s *VMService) lookupDomainWithState(id string) (golibvirt.Domain, golibvirt.DomainState, error) {
+	uuid, err := parseUUID(id)
+	if err != nil {
+		return golibvirt.Domain{}, 0, ErrVMNotFound
+	}
+
+	dom, err := s.lv.DomainLookupByUUID(uuid)
+	if err != nil {
+		return golibvirt.Domain{}, 0, ErrVMNotFound
+	}
+
+	state, _, _, _, _, err := s.lv.DomainGetInfo(dom)
+	if err != nil {
+		return golibvirt.Domain{}, 0, fmt.Errorf("get domain info: %w", err)
+	}
+
+	return dom, golibvirt.DomainState(state), nil
+}
+
+func (s *VMService) StartVM(ctx context.Context, id string) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	if state == golibvirt.DomainRunning {
+		return fmt.Errorf("%w: vm is already running", ErrInvalidTransition)
+	}
+	if state == golibvirt.DomainPaused {
+		return fmt.Errorf("%w: vm is paused, use resume instead", ErrInvalidTransition)
+	}
+
+	if err := s.lv.DomainCreate(dom); err != nil {
+		return fmt.Errorf("start domain: %w", err)
+	}
+	return nil
+}
+
+func (s *VMService) StopVM(ctx context.Context, id string) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	if state != golibvirt.DomainRunning {
+		return fmt.Errorf("%w: vm is not running", ErrInvalidTransition)
+	}
+
+	if err := s.lv.DomainShutdown(dom); err != nil {
+		return fmt.Errorf("shutdown domain: %w", err)
+	}
+	return nil
+}
+
+func (s *VMService) ForceStopVM(ctx context.Context, id string) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	if state != golibvirt.DomainRunning && state != golibvirt.DomainPaused {
+		return fmt.Errorf("%w: vm is not running or paused", ErrInvalidTransition)
+	}
+
+	if err := s.lv.DomainDestroy(dom); err != nil {
+		return fmt.Errorf("destroy domain: %w", err)
+	}
+	return nil
+}
+
+func (s *VMService) RebootVM(ctx context.Context, id string) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	if state != golibvirt.DomainRunning {
+		return fmt.Errorf("%w: vm is not running", ErrInvalidTransition)
+	}
+
+	if err := s.lv.DomainReboot(dom, 0); err != nil {
+		return fmt.Errorf("reboot domain: %w", err)
+	}
+	return nil
+}
+
 func parseUUID(s string) (golibvirt.UUID, error) {
 	var uuid golibvirt.UUID
 	hex := ""
@@ -286,16 +377,16 @@ type domainLoaderXML struct {
 }
 
 type domainDevicesXML struct {
-	Disks    []domainDiskXML    `xml:"disk"`
-	Graphics []graphicsXML      `xml:"graphics"`
-	NICs     []domainNICXML     `xml:"interface"`
+	Disks    []domainDiskXML `xml:"disk"`
+	Graphics []graphicsXML   `xml:"graphics"`
+	NICs     []domainNICXML  `xml:"interface"`
 }
 
 type domainDiskXML struct {
-	Device string            `xml:"device,attr"`
-	Source domainDiskSource  `xml:"source"`
-	Driver domainDiskDriver  `xml:"driver"`
-	Target domainDiskTarget  `xml:"target"`
+	Device string           `xml:"device,attr"`
+	Source domainDiskSource `xml:"source"`
+	Driver domainDiskDriver `xml:"driver"`
+	Target domainDiskTarget `xml:"target"`
 }
 
 type domainDiskSource struct {

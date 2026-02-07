@@ -14,6 +14,10 @@ type vmService interface {
 	ListVMs(ctx context.Context) ([]service.VMSummary, error)
 	GetVM(ctx context.Context, id string) (*service.VMDetail, error)
 	CreateVM(ctx context.Context, req service.CreateVMRequest) (*service.VMDetail, error)
+	StartVM(ctx context.Context, id string) error
+	StopVM(ctx context.Context, id string) error
+	ForceStopVM(ctx context.Context, id string) error
+	RebootVM(ctx context.Context, id string) error
 }
 
 type VMHandler struct {
@@ -25,6 +29,10 @@ func AddVMRoute(mux *http.ServeMux, svc vmService) {
 	mux.HandleFunc("GET /api/vms", h.listVMs)
 	mux.HandleFunc("POST /api/vms", h.createVM)
 	mux.HandleFunc("GET /api/vms/{id}", h.getVM)
+	mux.HandleFunc("POST /api/vms/{id}/start", h.startVM)
+	mux.HandleFunc("POST /api/vms/{id}/stop", h.stopVM)
+	mux.HandleFunc("POST /api/vms/{id}/force-stop", h.forceStopVM)
+	mux.HandleFunc("POST /api/vms/{id}/reboot", h.rebootVM)
 }
 
 func (h *VMHandler) listVMs(w http.ResponseWriter, r *http.Request) {
@@ -96,4 +104,49 @@ func (h *VMHandler) createVM(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(vm); err != nil {
 		slog.Error("encode created vm failed", slog.String("error", err.Error()))
 	}
+}
+
+func (h *VMHandler) handlePowerAction(w http.ResponseWriter, r *http.Request, action string, fn func(context.Context, string) error) {
+	id := r.PathValue("id")
+
+	err := fn(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, service.ErrInvalidTransition) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			if encErr := json.NewEncoder(w).Encode(map[string]string{"error": err.Error()}); encErr != nil {
+				slog.Error("encode error failed", slog.String("error", encErr.Error()))
+			}
+			return
+		}
+		slog.Error(action+" vm failed", slog.String("error", err.Error()), slog.String("id", id))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+		slog.Error("encode response failed", slog.String("error", err.Error()))
+	}
+}
+
+func (h *VMHandler) startVM(w http.ResponseWriter, r *http.Request) {
+	h.handlePowerAction(w, r, "start", h.svc.StartVM)
+}
+
+func (h *VMHandler) stopVM(w http.ResponseWriter, r *http.Request) {
+	h.handlePowerAction(w, r, "stop", h.svc.StopVM)
+}
+
+func (h *VMHandler) forceStopVM(w http.ResponseWriter, r *http.Request) {
+	h.handlePowerAction(w, r, "force-stop", h.svc.ForceStopVM)
+}
+
+func (h *VMHandler) rebootVM(w http.ResponseWriter, r *http.Request) {
+	h.handlePowerAction(w, r, "reboot", h.svc.RebootVM)
 }

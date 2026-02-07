@@ -9,14 +9,18 @@ import (
 )
 
 type mockVMLibvirt struct {
-	listDomains   func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
-	domainInfo    func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
-	domainXML     func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
-	domainLookup  func(golibvirt.UUID) (golibvirt.Domain, error)
-	domainIfAddrs func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
-	domainDefine  func(string) (golibvirt.Domain, error)
-	poolLookup    func(string) (golibvirt.StoragePool, error)
-	volCreate     func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
+	listDomains    func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
+	domainInfo     func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
+	domainXML      func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
+	domainLookup   func(golibvirt.UUID) (golibvirt.Domain, error)
+	domainIfAddrs  func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
+	domainDefine   func(string) (golibvirt.Domain, error)
+	domainCreate   func(golibvirt.Domain) error
+	domainShutdown func(golibvirt.Domain) error
+	domainDestroy  func(golibvirt.Domain) error
+	domainReboot   func(golibvirt.Domain, golibvirt.DomainRebootFlagValues) error
+	poolLookup     func(string) (golibvirt.StoragePool, error)
+	volCreate      func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {
@@ -64,6 +68,34 @@ func (m *mockVMLibvirt) StorageVolCreateXML(pool golibvirt.StoragePool, xmlStr s
 		return m.volCreate(pool, xmlStr, flags)
 	}
 	return golibvirt.StorageVol{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainCreate(dom golibvirt.Domain) error {
+	if m.domainCreate != nil {
+		return m.domainCreate(dom)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainShutdown(dom golibvirt.Domain) error {
+	if m.domainShutdown != nil {
+		return m.domainShutdown(dom)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainDestroy(dom golibvirt.Domain) error {
+	if m.domainDestroy != nil {
+		return m.domainDestroy(dom)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainReboot(dom golibvirt.Domain, flags golibvirt.DomainRebootFlagValues) error {
+	if m.domainReboot != nil {
+		return m.domainReboot(dom, flags)
+	}
+	return errors.New("not implemented")
 }
 
 func testUUID() golibvirt.UUID {
@@ -718,5 +750,255 @@ func TestCreateVMRequest_Valid(t *testing.T) {
 	problems := req.Valid()
 	if len(problems) != 0 {
 		t.Errorf("expected no problems, got %v", problems)
+	}
+}
+
+func newPowerMock(state golibvirt.DomainState) *mockVMLibvirt {
+	mock := newVMDefaultMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: 1}, nil
+	}
+	mock.domainInfo = func(dom golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error) {
+		return uint8(state), 2097152, 2097152, 2, 1000000, nil
+	}
+	mock.domainCreate = func(dom golibvirt.Domain) error { return nil }
+	mock.domainShutdown = func(dom golibvirt.Domain) error { return nil }
+	mock.domainDestroy = func(dom golibvirt.Domain) error { return nil }
+	mock.domainReboot = func(dom golibvirt.Domain, flags golibvirt.DomainRebootFlagValues) error { return nil }
+	return mock
+}
+
+const testVMID = "01020304-0506-0708-090a-0b0c0d0e0f10"
+
+func TestStartVM_success(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.StartVM(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestStartVM_alreadyRunning(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	svc := NewVMService(mock)
+
+	err := svc.StartVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestStartVM_paused(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainPaused)
+	svc := NewVMService(mock)
+
+	err := svc.StartVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestStartVM_notFound(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.StartVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestStartVM_libvirtError(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	mock.domainCreate = func(dom golibvirt.Domain) error {
+		return errors.New("libvirt error")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.StartVM(context.Background(), testVMID)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestStopVM_success(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	svc := NewVMService(mock)
+
+	err := svc.StopVM(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestStopVM_notRunning(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.StopVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestStopVM_notFound(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.StopVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestStopVM_libvirtError(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	mock.domainShutdown = func(dom golibvirt.Domain) error {
+		return errors.New("shutdown failed")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.StopVM(context.Background(), testVMID)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestForceStopVM_running(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	svc := NewVMService(mock)
+
+	err := svc.ForceStopVM(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestForceStopVM_paused(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainPaused)
+	svc := NewVMService(mock)
+
+	err := svc.ForceStopVM(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestForceStopVM_shutoff(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.ForceStopVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestForceStopVM_notFound(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.ForceStopVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestForceStopVM_libvirtError(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	mock.domainDestroy = func(dom golibvirt.Domain) error {
+		return errors.New("destroy failed")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.ForceStopVM(context.Background(), testVMID)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestRebootVM_success(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	svc := NewVMService(mock)
+
+	err := svc.RebootVM(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRebootVM_notRunning(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.RebootVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestRebootVM_notFound(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.RebootVM(context.Background(), testVMID)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestRebootVM_libvirtError(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainRunning)
+	mock.domainReboot = func(dom golibvirt.Domain, flags golibvirt.DomainRebootFlagValues) error {
+		return errors.New("reboot failed")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.RebootVM(context.Background(), testVMID)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestStartVM_invalidUUID(t *testing.T) {
+	t.Parallel()
+	mock := newPowerMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.StartVM(context.Background(), "not-a-uuid")
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
 	}
 }
