@@ -14,6 +14,9 @@ type mockVMLibvirt struct {
 	domainXML     func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
 	domainLookup  func(golibvirt.UUID) (golibvirt.Domain, error)
 	domainIfAddrs func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
+	domainDefine  func(string) (golibvirt.Domain, error)
+	poolLookup    func(string) (golibvirt.StoragePool, error)
+	volCreate     func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {
@@ -40,6 +43,27 @@ func (m *mockVMLibvirt) DomainInterfaceAddresses(dom golibvirt.Domain, source ui
 		return m.domainIfAddrs(dom, source, flags)
 	}
 	return nil, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainDefineXML(xmlStr string) (golibvirt.Domain, error) {
+	if m.domainDefine != nil {
+		return m.domainDefine(xmlStr)
+	}
+	return golibvirt.Domain{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) StoragePoolLookupByName(name string) (golibvirt.StoragePool, error) {
+	if m.poolLookup != nil {
+		return m.poolLookup(name)
+	}
+	return golibvirt.StoragePool{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) StorageVolCreateXML(pool golibvirt.StoragePool, xmlStr string, flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error) {
+	if m.volCreate != nil {
+		return m.volCreate(pool, xmlStr, flags)
+	}
+	return golibvirt.StorageVol{}, errors.New("not implemented")
 }
 
 func testUUID() golibvirt.UUID {
@@ -529,5 +553,170 @@ func TestParseUUID(t *testing.T) {
 				t.Errorf("parseUUID(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func newCreateMock() *mockVMLibvirt {
+	mock := newVMDefaultMock()
+	mock.poolLookup = func(name string) (golibvirt.StoragePool, error) {
+		return golibvirt.StoragePool{Name: "default"}, nil
+	}
+	mock.volCreate = func(pool golibvirt.StoragePool, xmlStr string, flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error) {
+		return golibvirt.StorageVol{Pool: "default", Name: "test-vm.qcow2"}, nil
+	}
+	mock.domainDefine = func(xmlStr string) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: -1}, nil
+	}
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: -1}, nil
+	}
+	mock.domainXML = func(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error) {
+		return testDomainXML, nil
+	}
+	mock.domainIfAddrs = func(dom golibvirt.Domain, source uint32, flags uint32) ([]golibvirt.DomainInterface, error) {
+		return nil, errors.New("no agent")
+	}
+	return mock
+}
+
+func validCreateReq() CreateVMRequest {
+	return CreateVMRequest{
+		Name:     "test-vm",
+		CPU:      2,
+		RAM:      2 * 1024 * 1024 * 1024,
+		DiskSize: 20 * 1024 * 1024 * 1024,
+		Network:  "default",
+		BootMode: "bios",
+	}
+}
+
+func TestCreateVM_success(t *testing.T) {
+	t.Parallel()
+	mock := newCreateMock()
+	svc := NewVMService(mock)
+
+	vm, err := svc.CreateVM(context.Background(), validCreateReq())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vm.Name != "test-vm" {
+		t.Errorf("expected name test-vm, got %q", vm.Name)
+	}
+}
+
+func TestCreateVM_withISO(t *testing.T) {
+	t.Parallel()
+	mock := newCreateMock()
+	var definedXML string
+	mock.domainDefine = func(xmlStr string) (golibvirt.Domain, error) {
+		definedXML = xmlStr
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: -1}, nil
+	}
+	svc := NewVMService(mock)
+
+	req := validCreateReq()
+	req.ISO = "/var/lib/kvmd/isos/ubuntu.iso"
+	_, err := svc.CreateVM(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if definedXML == "" {
+		t.Fatal("domain XML was not passed to define")
+	}
+}
+
+func TestCreateVM_validationErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		req  CreateVMRequest
+	}{
+		{name: "empty name", req: CreateVMRequest{CPU: 1, RAM: 1024 * 1024 * 1024, DiskSize: 1024 * 1024 * 1024, Network: "default"}},
+		{name: "zero cpu", req: CreateVMRequest{Name: "vm", CPU: 0, RAM: 1024 * 1024 * 1024, DiskSize: 1024 * 1024 * 1024, Network: "default"}},
+		{name: "low ram", req: CreateVMRequest{Name: "vm", CPU: 1, RAM: 100, DiskSize: 1024 * 1024 * 1024, Network: "default"}},
+		{name: "low disk", req: CreateVMRequest{Name: "vm", CPU: 1, RAM: 1024 * 1024 * 1024, DiskSize: 100, Network: "default"}},
+		{name: "no network", req: CreateVMRequest{Name: "vm", CPU: 1, RAM: 1024 * 1024 * 1024, DiskSize: 1024 * 1024 * 1024}},
+		{name: "bad boot mode", req: CreateVMRequest{Name: "vm", CPU: 1, RAM: 1024 * 1024 * 1024, DiskSize: 1024 * 1024 * 1024, Network: "default", BootMode: "invalid"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mock := newCreateMock()
+			svc := NewVMService(mock)
+			_, err := svc.CreateVM(context.Background(), tt.req)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !errors.Is(err, ErrInvalidInput) {
+				t.Errorf("expected ErrInvalidInput, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateVM_poolLookupError(t *testing.T) {
+	t.Parallel()
+	mock := newCreateMock()
+	mock.poolLookup = func(name string) (golibvirt.StoragePool, error) {
+		return golibvirt.StoragePool{}, errors.New("pool not found")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.CreateVM(context.Background(), validCreateReq())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestCreateVM_volCreateError(t *testing.T) {
+	t.Parallel()
+	mock := newCreateMock()
+	mock.volCreate = func(pool golibvirt.StoragePool, xmlStr string, flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error) {
+		return golibvirt.StorageVol{}, errors.New("vol create failed")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.CreateVM(context.Background(), validCreateReq())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestCreateVM_defineError(t *testing.T) {
+	t.Parallel()
+	mock := newCreateMock()
+	mock.domainDefine = func(xmlStr string) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("define failed")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.CreateVM(context.Background(), validCreateReq())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestCreateVM_defaultBootMode(t *testing.T) {
+	t.Parallel()
+	mock := newCreateMock()
+	svc := NewVMService(mock)
+
+	req := validCreateReq()
+	req.BootMode = ""
+	vm, err := svc.CreateVM(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vm == nil {
+		t.Fatal("expected non-nil vm")
+	}
+}
+
+func TestCreateVMRequest_Valid(t *testing.T) {
+	t.Parallel()
+	req := validCreateReq()
+	problems := req.Valid()
+	if len(problems) != 0 {
+		t.Errorf("expected no problems, got %v", problems)
 	}
 }

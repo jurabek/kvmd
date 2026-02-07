@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	golibvirt "github.com/digitalocean/go-libvirt"
+	lvxml "github.com/jurabek/kvmd/internal/libvirt"
 )
 
 type VMState string
@@ -54,12 +55,48 @@ type VMDetail struct {
 	DisplayType string     `json:"display_type"`
 }
 
+type CreateVMRequest struct {
+	Name     string `json:"name"`
+	CPU      int    `json:"cpu"`
+	RAM      uint64 `json:"ram"`
+	DiskSize uint64 `json:"disk_size"`
+	ISO      string `json:"iso"`
+	Network  string `json:"network"`
+	BootMode string `json:"boot_mode"`
+}
+
+func (r CreateVMRequest) Valid() map[string]string {
+	problems := make(map[string]string)
+	if r.Name == "" {
+		problems["name"] = "name is required"
+	}
+	if r.CPU < 1 {
+		problems["cpu"] = "cpu must be at least 1"
+	}
+	if r.RAM < 512*1024*1024 {
+		problems["ram"] = "ram must be at least 512MB"
+	}
+	if r.DiskSize < 1*1024*1024*1024 {
+		problems["disk_size"] = "disk_size must be at least 1GB"
+	}
+	if r.Network == "" {
+		problems["network"] = "network is required"
+	}
+	if r.BootMode != "" && r.BootMode != "bios" && r.BootMode != "uefi" {
+		problems["boot_mode"] = "boot_mode must be bios or uefi"
+	}
+	return problems
+}
+
 type vmDomainProvider interface {
 	ConnectListAllDomains(needResults int32, flags golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
 	DomainGetInfo(dom golibvirt.Domain) (state uint8, maxMem uint64, memory uint64, nrVirtCPU uint16, cpuTime uint64, err error)
 	DomainGetXMLDesc(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error)
 	DomainLookupByUUID(UUID golibvirt.UUID) (golibvirt.Domain, error)
 	DomainInterfaceAddresses(dom golibvirt.Domain, source uint32, flags uint32) ([]golibvirt.DomainInterface, error)
+	DomainDefineXML(XML string) (golibvirt.Domain, error)
+	StoragePoolLookupByName(Name string) (golibvirt.StoragePool, error)
+	StorageVolCreateXML(Pool golibvirt.StoragePool, XML string, Flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 }
 
 type VMService struct {
@@ -101,7 +138,61 @@ func (s *VMService) ListVMs(ctx context.Context) ([]VMSummary, error) {
 	return vms, nil
 }
 
-var ErrVMNotFound = errors.New("vm not found")
+var (
+	ErrVMNotFound    = errors.New("vm not found")
+	ErrInvalidInput  = errors.New("invalid input")
+)
+
+func (s *VMService) CreateVM(ctx context.Context, req CreateVMRequest) (*VMDetail, error) {
+	problems := req.Valid()
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, problems)
+	}
+
+	bootMode := req.BootMode
+	if bootMode == "" {
+		bootMode = "bios"
+	}
+
+	pool, err := s.lv.StoragePoolLookupByName("default")
+	if err != nil {
+		return nil, fmt.Errorf("lookup storage pool: %w", err)
+	}
+
+	diskPath := fmt.Sprintf("/var/lib/kvmd/images/%s.qcow2", req.Name)
+	volXML := fmt.Sprintf(`<volume>
+  <name>%s.qcow2</name>
+  <capacity unit="bytes">%d</capacity>
+  <target>
+    <format type="qcow2"/>
+  </target>
+</volume>`, req.Name, req.DiskSize)
+
+	_, err = s.lv.StorageVolCreateXML(pool, volXML, 0)
+	if err != nil {
+		return nil, fmt.Errorf("create storage volume: %w", err)
+	}
+
+	domainXML, err := lvxml.GenerateDomainXML(lvxml.VMSpec{
+		Name:     req.Name,
+		CPU:      req.CPU,
+		RAMBytes: req.RAM,
+		DiskPath: diskPath,
+		ISOPath:  req.ISO,
+		Network:  req.Network,
+		BootMode: bootMode,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("generate domain xml: %w", err)
+	}
+
+	dom, err := s.lv.DomainDefineXML(domainXML)
+	if err != nil {
+		return nil, fmt.Errorf("define domain: %w", err)
+	}
+
+	return s.GetVM(ctx, uuidToString(dom.UUID))
+}
 
 func (s *VMService) GetVM(ctx context.Context, id string) (*VMDetail, error) {
 	uuid, err := parseUUID(id)

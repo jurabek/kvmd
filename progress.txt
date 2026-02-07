@@ -25,6 +25,10 @@
 - Domain XML OS loader type="pflash" indicates UEFI boot mode
 - Disk info from domain XML: disk > source[@file], driver[@type], target[@bus]
 - NIC info from domain XML: interface > mac[@address], source[@network], model[@type]
+- Domain XML generation via xml.MarshalIndent with typed structs in internal/libvirt/xml.go
+- VMSpec struct for domain creation: Name, CPU, RAMBytes, DiskPath, ISOPath, Network, BootMode
+- OVMF paths on Debian: /usr/share/OVMF/OVMF_CODE_4M.fd, OVMF_VARS_4M.fd
+- Tests use stdlib only (no testify) - keep consistency
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -133,4 +137,41 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - DomainInterfaceAddresses with SrcLease (0) for DHCP-based IPs; non-fatal if fails
   - OS loader type="pflash" in domain XML = UEFI boot
   - Handler interface renamed from vmLister to vmService when adding methods
+---
+
+## 2026-02-08 - US-009
+- Created internal/libvirt/xml.go with GenerateDomainXML(VMSpec) function
+- VMSpec struct accepts: Name, CPU, RAMBytes, DiskPath, ISOPath, Network, BootMode
+- Generates valid libvirt domain XML with kvm type, hvm OS, q35 machine
+- BIOS mode: no loader/nvram, no features block
+- UEFI mode: pflash loader (OVMF_CODE_4M.fd), nvram template (OVMF_VARS_4M.fd), ACPI+APIC features
+- VNC display with autoport=yes, port=-1, listen 0.0.0.0
+- Virtio disk (vda, qcow2) and virtio NIC
+- ISO attached as sata cdrom (readonly) when ISOPath specified, boot dev set to cdrom
+- Console (pty, serial) included
+- Files changed: internal/libvirt/xml.go, internal/libvirt/xml_test.go
+- **Learnings for future iterations:**
+  - xml.MarshalIndent for generating libvirt domain XML with proper formatting
+  - OVMF paths on Debian bookworm: /usr/share/OVMF/OVMF_CODE_4M.fd and OVMF_VARS_4M.fd
+  - Use omitempty on pointer fields for optional XML elements (loader, nvram, features)
+  - CDROM disk uses sata bus with raw driver type, primary disk uses virtio bus
+  - Machine type pc-q35-8.2 for modern QEMU compatibility
+  - Existing tests use stdlib only, no testify - keep consistency
+---
+
+## 2026-02-08 - US-010
+- Created POST /api/vms endpoint for VM creation from JSON spec
+- CreateVMRequest struct with validation (name, cpu, ram, disk_size, network, boot_mode, iso)
+- Service creates qcow2 storage volume via StorageVolCreateXML, generates domain XML via GenerateDomainXML, defines domain via DomainDefineXML
+- Returns 201 with full VMDetail JSON on success
+- Returns 400 with field-level validation errors on invalid input
+- Extended vmDomainProvider interface with DomainDefineXML, StoragePoolLookupByName, StorageVolCreateXML
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - go-libvirt DomainDefineXML returns Domain with UUID populated - use for subsequent GetVM lookup
+  - StorageVolCreateXML needs StoragePool from StoragePoolLookupByName first
+  - Storage volume XML uses `<capacity unit="bytes">` for size specification
+  - Disk path convention: /var/lib/kvmd/images/{vm-name}.qcow2
+  - Adding methods to vmDomainProvider interface requires updating mock in vm_test.go
+  - Handler validates request body before calling service (double validation: handler + service)
 ---
