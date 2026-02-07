@@ -40,6 +40,14 @@ COPY rootfs/etc/s6-overlay/s6-rc.d/libvirtd/run /etc/s6-overlay/s6-rc.d/libvirtd
 COPY rootfs/etc/s6-overlay/s6-rc.d/libvirtd/dependencies.d /etc/s6-overlay/s6-rc.d/libvirtd/dependencies.d
 RUN touch /etc/s6-overlay/s6-rc.d/user/contents.d/libvirtd
 
+# s6 oneshot: init-kvmd (creates default network and storage pool)
+COPY rootfs/etc/s6-overlay/s6-rc.d/init-kvmd/type /etc/s6-overlay/s6-rc.d/init-kvmd/type
+COPY rootfs/etc/s6-overlay/s6-rc.d/init-kvmd/up /etc/s6-overlay/s6-rc.d/init-kvmd/up
+COPY rootfs/etc/s6-overlay/s6-rc.d/init-kvmd/dependencies.d /etc/s6-overlay/s6-rc.d/init-kvmd/dependencies.d
+COPY rootfs/etc/s6-overlay/scripts/init-kvmd.sh /etc/s6-overlay/scripts/init-kvmd.sh
+RUN chmod +x /etc/s6-overlay/scripts/init-kvmd.sh
+RUN touch /etc/s6-overlay/s6-rc.d/user/contents.d/init-kvmd
+
 EXPOSE 8080
 
 ENTRYPOINT ["/init"]
