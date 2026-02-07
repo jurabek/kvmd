@@ -5,6 +5,11 @@
 - Oneshot `up` file contains a single command line (path to script), not a shebang script
 - Init scripts go in rootfs/etc/s6-overlay/scripts/ and must be chmod +x
 - libvirtd depends on virtlogd via dependencies.d/
+- Go module: github.com/jurabek/kvmd
+- Go HTTP routes use "METHOD /path" pattern (Go 1.22+)
+- Health handler in internal/handler/, route registration via AddXxxRoute(mux) pattern
+- Libvirt client wrapper in internal/libvirt/client.go uses digitalocean/go-libvirt with NewWithDialer
+- Libvirt reconnect uses exponential backoff (1s base, 30s max, 2x multiplier)
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -40,4 +45,31 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
 - **Learnings for future iterations:**
   - docker compose config --quiet validates compose files without output on success
   - Named volumes (kvmd-data:/var/lib/kvmd) preferred over bind mounts for data persistence
+---
+
+## 2026-02-08 - US-004
+- Initialized go.mod (github.com/jurabek/kvmd), created cmd/kvmd-api/main.go with HTTP server on :8080
+- Created internal/handler (health endpoint), internal/service, internal/libvirt directories
+- Health check GET /api/health returns 200 with {"status":"ok"}
+- Added health handler test
+- Files changed: go.mod, cmd/kvmd-api/main.go, internal/handler/health.go, internal/handler/health_test.go, internal/service/service.go, internal/libvirt/libvirt.go
+- **Learnings for future iterations:**
+  - Go 1.22+ mux pattern: `mux.HandleFunc("GET /api/health", handler)` includes method
+  - Route registration pattern: `AddXxxRoute(mux *http.ServeMux)` per feature
+  - JSON handler uses `slog` for structured logging (JSON format to stdout)
+---
+
+## 2026-02-08 - US-005
+- Created internal/libvirt/client.go wrapping digitalocean/go-libvirt with Client struct
+- Connect() via unix socket to /var/run/libvirt/libvirt-sock, Close() cleanly disconnects
+- Auto-reconnect on connection loss with exponential backoff (1s-30s)
+- watchDisconnect goroutine monitors Disconnected() channel
+- IsConnected() and Libvirt() accessors with RWMutex for thread safety
+- Files changed: go.mod, go.sum, internal/libvirt/client.go, internal/libvirt/client_test.go, internal/libvirt/libvirt.go (deleted)
+- **Learnings for future iterations:**
+  - go-libvirt uses NewWithDialer(dialer) pattern, connection not established until Connect()
+  - dialers.NewLocal with WithSocket/WithLocalTimeout for unix socket config
+  - lv.Disconnected() returns channel closed on connection loss - use for reconnect monitoring
+  - lv.IsConnected() for non-blocking status check
+  - NewWithDialer creates fresh instance needed for reconnection (can't reuse after disconnect)
 ---
