@@ -1,19 +1,36 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/jurabek/kvmd/internal/handler"
+	"github.com/jurabek/kvmd/internal/libvirt"
+	"github.com/jurabek/kvmd/internal/service"
 )
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	lvClient := libvirt.NewClient("")
+	if err := lvClient.Connect(ctx); err != nil {
+		slog.Warn("libvirt connect failed, host endpoint will be unavailable", slog.String("error", err.Error()))
+	}
+	defer lvClient.Close()
+
+	hostSvc := service.NewHostService(lvClient.Libvirt())
+
 	mux := http.NewServeMux()
 	handler.AddHealthRoute(mux)
+	handler.AddHostRoute(mux, hostSvc)
 
 	addr := ":8080"
 	slog.Info("starting kvmd-api server", slog.String("addr", addr))
