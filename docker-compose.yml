@@ -1,0 +1,17 @@
+services:
+  kvmd:
+    build: .
+    container_name: kvmd
+    devices:
+      - /dev/kvm:/dev/kvm
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN
+    ports:
+      - "8080:8080"
+    volumes:
+      - kvmd-data:/var/lib/kvmd
+    restart: unless-stopped
+
+volumes:
+  kvmd-data:

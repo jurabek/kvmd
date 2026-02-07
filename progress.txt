@@ -1,6 +1,9 @@
 ## Codebase Patterns
 - s6-overlay v3 services go in rootfs/etc/s6-overlay/s6-rc.d/<service>/
 - Each s6 longrun service needs: type, run files + touch user/contents.d/<service>
+- s6 oneshot services need: type=oneshot, up file (not run), dependencies.d/
+- Oneshot `up` file contains a single command line (path to script), not a shebang script
+- Init scripts go in rootfs/etc/s6-overlay/scripts/ and must be chmod +x
 - libvirtd depends on virtlogd via dependencies.d/
 
 # Ralph Progress Log
@@ -16,4 +19,25 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Services registered by touching /etc/s6-overlay/s6-rc.d/user/contents.d/<service>
   - virtlogd must run with -f flag (foreground) for s6 supervision
   - libvirtd needs -f flag with config path for foreground mode
+---
+
+## 2026-02-08 - US-002
+- Created s6 oneshot service `init-kvmd` that runs after libvirtd starts
+- init-kvmd.sh waits for libvirtd socket, creates default NAT network (virbr0, 192.168.122.0/24), default storage pool (/var/lib/kvmd/images), ensures /var/lib/kvmd/isos exists
+- Idempotent: skips creation if network/pool already exists, starts them if defined but stopped
+- Files changed: Dockerfile, rootfs/etc/s6-overlay/s6-rc.d/init-kvmd/*, rootfs/etc/s6-overlay/scripts/init-kvmd.sh
+- **Learnings for future iterations:**
+  - s6 oneshot services use `up` file (single command line), not `run` file
+  - Oneshot scripts that depend on libvirtd need a retry loop waiting for the socket
+  - `virsh connect qemu:///system` can test if libvirtd is ready
+  - virsh pool-define-as is simpler than XML for directory-type pools
+  - virsh net-define requires XML file for network definition
+---
+
+## 2026-02-08 - US-003
+- Created docker-compose.yml with kvmd service, /dev/kvm device, NET_ADMIN+SYS_ADMIN caps, port 8080, named volume
+- Files changed: docker-compose.yml
+- **Learnings for future iterations:**
+  - docker compose config --quiet validates compose files without output on success
+  - Named volumes (kvmd-data:/var/lib/kvmd) preferred over bind mounts for data persistence
 ---
