@@ -99,6 +99,8 @@ type vmDomainProvider interface {
 	DomainShutdown(Dom golibvirt.Domain) error
 	DomainDestroy(Dom golibvirt.Domain) error
 	DomainReboot(Dom golibvirt.Domain, Flags golibvirt.DomainRebootFlagValues) error
+	DomainSuspend(Dom golibvirt.Domain) error
+	DomainResume(Dom golibvirt.Domain) error
 	StoragePoolLookupByName(Name string) (golibvirt.StoragePool, error)
 	StorageVolCreateXML(Pool golibvirt.StoragePool, XML string, Flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 }
@@ -313,6 +315,38 @@ func (s *VMService) ForceStopVM(ctx context.Context, id string) error {
 
 	if err := s.lv.DomainDestroy(dom); err != nil {
 		return fmt.Errorf("destroy domain: %w", err)
+	}
+	return nil
+}
+
+func (s *VMService) PauseVM(ctx context.Context, id string) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	if state != golibvirt.DomainRunning {
+		return fmt.Errorf("%w: vm is not running", ErrInvalidTransition)
+	}
+
+	if err := s.lv.DomainSuspend(dom); err != nil {
+		return fmt.Errorf("suspend domain: %w", err)
+	}
+	return nil
+}
+
+func (s *VMService) ResumeVM(ctx context.Context, id string) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	if state != golibvirt.DomainPaused {
+		return fmt.Errorf("%w: vm is not paused", ErrInvalidTransition)
+	}
+
+	if err := s.lv.DomainResume(dom); err != nil {
+		return fmt.Errorf("resume domain: %w", err)
 	}
 	return nil
 }

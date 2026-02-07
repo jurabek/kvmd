@@ -29,6 +29,11 @@
 - VMSpec struct for domain creation: Name, CPU, RAMBytes, DiskPath, ISOPath, Network, BootMode
 - OVMF paths on Debian: /usr/share/OVMF/OVMF_CODE_4M.fd, OVMF_VARS_4M.fd
 - Tests use stdlib only (no testify) - keep consistency
+- go-libvirt DomainCreate starts a shutoff domain; DomainShutdown sends ACPI shutdown; DomainDestroy force-kills; DomainReboot takes flags (use 0 for default)
+- Power actions pattern: lookupDomainWithState helper to get domain + state, then validate transition before calling libvirt
+- ErrInvalidTransition sentinel error for 409 Conflict responses on invalid state transitions
+- handlePowerAction helper in handler for DRY power action endpoints (shared error mapping logic)
+- go-libvirt DomainSuspend pauses a running domain; DomainResume resumes a paused domain
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -174,4 +179,35 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Disk path convention: /var/lib/kvmd/images/{vm-name}.qcow2
   - Adding methods to vmDomainProvider interface requires updating mock in vm_test.go
   - Handler validates request body before calling service (double validation: handler + service)
+---
+
+## 2026-02-08 - US-011
+- Implemented VM power action API endpoints: start, stop, force-stop, reboot
+- Service layer: lookupDomainWithState helper, StartVM/StopVM/ForceStopVM/RebootVM with state validation
+- Handler layer: handlePowerAction shared helper, routes POST /api/vms/{id}/{start,stop,force-stop,reboot}
+- State transitions enforced: start only from shutoff, stop/reboot only from running, force-stop from running/paused
+- Returns 200 on success, 404 not found, 409 on invalid state transition
+- Added ErrInvalidTransition sentinel error
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - go-libvirt DomainCreate(dom) starts a shutoff domain (no flags variant)
+  - go-libvirt DomainShutdown(dom) sends ACPI shutdown signal
+  - go-libvirt DomainDestroy(dom) force-kills running/paused domain
+  - go-libvirt DomainReboot(dom, flags) takes DomainRebootFlagValues - use 0 for default
+  - lookupDomainWithState helper pattern: lookup by UUID + get info state in one reusable call
+  - handlePowerAction handler helper avoids duplicating error mapping (404/409/500) per endpoint
+  - Pre-existing gofmt alignment issues in struct tags may need fixing when touching nearby code
+---
+
+## 2026-02-08 - US-012
+- Implemented VM pause/resume API endpoints
+- Service layer: PauseVM (DomainSuspend) and ResumeVM (DomainResume) with state validation
+- Handler layer: routes POST /api/vms/{id}/pause and POST /api/vms/{id}/resume
+- State transitions: pause only from running, resume only from paused
+- Returns 200 on success, 404 not found, 409 invalid state transition
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - go-libvirt DomainSuspend(dom) pauses a running domain
+  - go-libvirt DomainResume(dom) resumes a paused domain
+  - Pause/resume follows same pattern as other power actions (handlePowerAction reuse)
 ---

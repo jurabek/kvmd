@@ -18,6 +18,8 @@ type vmService interface {
 	StopVM(ctx context.Context, id string) error
 	ForceStopVM(ctx context.Context, id string) error
 	RebootVM(ctx context.Context, id string) error
+	PauseVM(ctx context.Context, id string) error
+	ResumeVM(ctx context.Context, id string) error
 }
 
 type VMHandler struct {
@@ -33,6 +35,8 @@ func AddVMRoute(mux *http.ServeMux, svc vmService) {
 	mux.HandleFunc("POST /api/vms/{id}/stop", h.stopVM)
 	mux.HandleFunc("POST /api/vms/{id}/force-stop", h.forceStopVM)
 	mux.HandleFunc("POST /api/vms/{id}/reboot", h.rebootVM)
+	mux.HandleFunc("POST /api/vms/{id}/pause", h.pauseVM)
+	mux.HandleFunc("POST /api/vms/{id}/resume", h.resumeVM)
 }
 
 func (h *VMHandler) listVMs(w http.ResponseWriter, r *http.Request) {
@@ -149,4 +153,12 @@ func (h *VMHandler) forceStopVM(w http.ResponseWriter, r *http.Request) {
 
 func (h *VMHandler) rebootVM(w http.ResponseWriter, r *http.Request) {
 	h.handlePowerAction(w, r, "reboot", h.svc.RebootVM)
+}
+
+func (h *VMHandler) pauseVM(w http.ResponseWriter, r *http.Request) {
+	h.handlePowerAction(w, r, "pause", h.svc.PauseVM)
+}
+
+func (h *VMHandler) resumeVM(w http.ResponseWriter, r *http.Request) {
+	h.handlePowerAction(w, r, "resume", h.svc.ResumeVM)
 }
