@@ -45,6 +45,7 @@ func main() {
 	handler.AddStorageRoute(mux, storageSvc)
 	handler.AddISORoute(mux, isoSvc)
 	handler.AddNetworkRoute(mux, networkSvc)
+	handler.AddTemplatesRoute(mux)
 
 	wsHandler := handler.NewWebSocketHandler(hub, uid.Generator{})
 	mux.Handle("GET /api/ws", wsHandler)

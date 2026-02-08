@@ -404,3 +404,19 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - For downloads, emit events during the async goroutine with progress tracking
   - When adding events to existing service, create new constructor with "WithEvents" suffix to avoid breaking existing code
 ---
+
+## 2026-02-08 13:06:47 - US-026
+- Created internal/templates/os.go with OSTemplate struct and GetDefaultTemplates()
+- Templates for: Ubuntu 24.04, Ubuntu 22.04, Debian 12, Windows 11, Windows 10, Fedora 40, Custom
+- Each template specifies: id, name, os_type, cpu_count, ram_mb, disk_size_gb, boot_mode, virtio_drivers, needs_cloud_init, description
+- Created internal/handler/templates.go with GET /api/templates endpoint
+- Added tests for templates package and handler
+- Wired up route in cmd/kvmd-api/main.go
+- Files changed: internal/templates/os.go, internal/templates/os_test.go, internal/handler/templates.go, internal/handler/templates_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - Static data (like templates) doesn't need a full service layer - handler can call package functions directly
+  - Template pattern uses OSType and BootMode string constants for type safety
+  - Windows templates have higher RAM/CPU defaults and virtio_drivers=false (need virtio-win ISO)
+  - Linux templates use virtio_drivers=true and needs_cloud_init=true
+  - Templates use RAMMB (megabytes) and DiskSizeGB (gigabytes) for user-friendly units
+---

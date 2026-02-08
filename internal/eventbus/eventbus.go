@@ -20,10 +20,10 @@ const (
 type EventType string
 
 const (
-	EventVMStateChanged EventType = "vm.state_changed"
-	EventVMCreated      EventType = "vm.created"
-	EventVMDeleted      EventType = "vm.deleted"
-	EventISOUploadProgress EventType = "iso.upload.progress"
+	EventVMStateChanged      EventType = "vm.state_changed"
+	EventVMCreated           EventType = "vm.created"
+	EventVMDeleted           EventType = "vm.deleted"
+	EventISOUploadProgress   EventType = "iso.upload.progress"
 	EventISODownloadProgress EventType = "iso.download.progress"
 )
 
