@@ -8,7 +8,7 @@ services:
       - NET_ADMIN
       - SYS_ADMIN
     ports:
-      - "8080:8080"
+      - "8081:8080"
     volumes:
       - kvmd-data:/var/lib/kvmd
     restart: unless-stopped
