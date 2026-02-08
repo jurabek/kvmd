@@ -31,10 +31,11 @@ func main() {
 	storageSvc := service.NewStorageService(lvClient.Libvirt())
 	isoSvc := service.NewISOService("/var/lib/kvmd/isos")
 	networkSvc := service.NewNetworkService(lvClient.Libvirt())
+	pciSvc := service.NewPCIService("/sys/kernel/iommu_groups", "/sys/bus/pci/devices")
 
 	mux := http.NewServeMux()
 	handler.AddHealthRoute(mux)
-	handler.AddHostRoute(mux, hostSvc)
+	handler.AddHostRoute(mux, hostSvc, pciSvc)
 	handler.AddVMRoute(mux, vmSvc)
 	handler.AddStorageRoute(mux, storageSvc)
 	handler.AddISORoute(mux, isoSvc)
