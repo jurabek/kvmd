@@ -12,6 +12,7 @@ import (
 	"github.com/jurabek/kvmd/internal/handler"
 	"github.com/jurabek/kvmd/internal/libvirt"
 	"github.com/jurabek/kvmd/internal/service"
+	"github.com/jurabek/kvmd/internal/static"
 	"github.com/jurabek/kvmd/internal/uid"
 )
 
@@ -49,6 +50,12 @@ func main() {
 
 	wsHandler := handler.NewWebSocketHandler(hub, uid.Generator{})
 	mux.Handle("GET /api/ws", wsHandler)
+
+	// Serve React SPA for all non-API routes
+	spaHandler := handler.NewStaticHandler(static.FS)
+	mux.Handle("GET /", spaHandler)
+	mux.Handle("GET /assets/", spaHandler)
+	mux.Handle("GET /index.html", spaHandler)
 
 	addr := ":8080"
 	slog.Info("starting kvmd-api server", slog.String("addr", addr))

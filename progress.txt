@@ -475,3 +475,21 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - class ... extends Error syntax not allowed with erasableSyntaxOnly TS option
   - Used interface for ApiError instead of class to avoid TS issues
 ---
+
+## 2026-02-08 13:24:25 - US-030
+- Created internal/static package with embed.FS for web/dist
+- Embed directive requires files within the package, used copied dist in internal/static/web/
+- Created internal/handler/static.go with StaticHandler for SPA serving
+- StaticHandler serves assets with http.FileServer, handles SPA routing
+- Updated cmd/kvmd-api/main.go to serve SPA at GET /, GET /assets/, GET /index.html
+- API routes (all /api/*) take precedence over SPA fallback
+- Updated Dockerfile to build web assets in web-builder stage before Go build
+- Added tests for StaticHandler using fstest.MapFS
+- Files changed: internal/static/static.go, internal/handler/static.go, internal/handler/static_test.go, cmd/kvmd-api/main.go, Dockerfile
+- **Learnings for future iterations:**
+  - Go embed directive doesn't support parent directory traversal (../) or symlinks
+  - Solution: create separate internal/static package with copied dist files
+  - StaticHandler uses fs.Sub to get correct subdirectory from embed.FS
+  - API routes registered first, SPA routes registered last for fallback behavior
+  - Dockerfile multi-stage: web-builder (node) -> go-builder (copies dist) -> base (runtime)
+---

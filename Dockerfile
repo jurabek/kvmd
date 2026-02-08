@@ -1,5 +1,16 @@
+# Build stage for web assets
+FROM node:22-alpine AS web-builder
+
+WORKDIR /web
+
+COPY web/package*.json ./
+RUN npm ci
+
+COPY web/ ./
+RUN npm run build
+
 # Build stage for Go binary
-FROM golang:1.25-alpine AS builder
+FROM golang:1.25-alpine AS go-builder
 
 WORKDIR /src
 
@@ -9,6 +20,8 @@ RUN go mod download
 
 # Copy source and build
 COPY . .
+# Copy web assets from web-builder
+COPY --from=web-builder /web/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=linux go build -o kvmd-api ./cmd/kvmd-api
 
 # Runtime stage
@@ -41,7 +54,7 @@ ADD https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLA
 RUN tar -C / -Jxpf /tmp/s6-overlay-x86_64.tar.xz && rm /tmp/s6-overlay-x86_64.tar.xz
 
 # Copy Go binary from builder
-COPY --from=builder /src/kvmd-api /usr/local/bin/kvmd-api
+COPY --from=go-builder /src/kvmd-api /usr/local/bin/kvmd-api
 
 # Create required directories
 RUN mkdir -p /var/lib/kvmd/images /var/lib/kvmd/isos /var/lib/kvmd/cloud-init
