@@ -420,3 +420,20 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Linux templates use virtio_drivers=true and needs_cloud_init=true
   - Templates use RAMMB (megabytes) and DiskSizeGB (gigabytes) for user-friendly units
 ---
+
+## 2026-02-08 13:11:46 - US-027
+- Created internal/cloudinit/seed.go with cloud-init seed ISO generator
+- Generator accepts: hostname, user, password, ssh_public_key, network_config
+- Generates meta-data and user-data files in temp directory
+- Uses xorriso command to create ISO with volid "cidata"
+- Saves seed ISO to configurable output directory (default /var/lib/kvmd/cloud-init/)
+- User-data includes cloud-config with hostname, user, password, ssh keys, packages (qemu-guest-agent, cloud-init)
+- Added tests for GenerateSeedISO, parseSSHKeys, sanitizeFilename
+- Files changed: internal/cloudinit/seed.go, internal/cloudinit/seed_test.go
+- **Learnings for future iterations:**
+  - xorriso is available on Debian bookworm for ISO generation (mkisofs compatibility mode)
+  - Cloud-init seed ISO requires meta-data and user-data files with volid "cidata"
+  - exec.LookPath was removed from os package in Go 1.22+, now in exec package
+  - Test isolation: use skipIfNoXorriso helper when external command required
+  - Filename sanitization replaces special chars (spaces, slashes, colons, *, ?, <, >, |) with underscores
+---
