@@ -34,6 +34,8 @@
 - ErrInvalidTransition sentinel error for 409 Conflict responses on invalid state transitions
 - handlePowerAction helper in handler for DRY power action endpoints (shared error mapping logic)
 - go-libvirt DomainSuspend pauses a running domain; DomainResume resumes a paused domain
+- go-libvirt DomainUndefineFlags(dom, 0) undefines a domain; StorageVolLookupByPath + StorageVolDelete for disk cleanup
+- Delete pattern: force-stop if running/paused, get disk paths from XML, undefine, then optionally delete volumes
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -210,4 +212,38 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - go-libvirt DomainSuspend(dom) pauses a running domain
   - go-libvirt DomainResume(dom) resumes a paused domain
   - Pause/resume follows same pattern as other power actions (handlePowerAction reuse)
+---
+
+## 2026-02-08 - US-013
+- Implemented DELETE /api/vms/{id} endpoint with optional ?delete_disks=true query param
+- Service layer: DeleteVM force-stops running/paused VMs, parses XML for disk paths, undefines domain, optionally deletes volumes
+- Handler layer: DELETE route, parses query param, maps ErrVMNotFound to 404
+- Extended vmDomainProvider interface with DomainUndefineFlags, StorageVolLookupByPath, StorageVolDelete
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - go-libvirt DomainUndefineFlags(dom, 0) undefines a domain (prefer over DomainUndefine for future flag support)
+  - StorageVolLookupByPath(path) returns StorageVol from disk path; StorageVolDelete(vol, 0) removes it
+  - Delete flow: force-stop -> get disk paths from XML -> undefine -> delete volumes
+  - Volume lookup by path may fail for non-libvirt-managed disks - skip gracefully with continue
+  - Only delete disks with device="disk" attribute, skip cdrom entries
+- ConnectListAllStoragePools(-1, 0) lists all pools (active+inactive); prefer over ConnectListStoragePools which only returns active pool names
+- StoragePoolDefineXML(xml, 0) defines pool from XML; StoragePoolBuild(pool, 0) creates directory; StoragePoolCreate(pool, 0) starts it
+- StoragePoolCreateFlags uses StoragePoolCreateWithBuild (1) to combine define+build+start
+- Storage service uses separate storagePoolProvider interface (not shared with VM/Host services)
+---
+
+## 2026-02-08 - US-014
+- Created internal/service/storage.go with StorageService (ListPools, CreatePool)
+- Created internal/handler/storage.go with StorageHandler (GET /api/storage/pools, POST /api/storage/pools)
+- Consumer-side interface storagePoolProvider for go-libvirt storage pool methods
+- CreatePool: check if exists (409), define XML, build directory, start pool, return info
+- ListPools: ConnectListAllStoragePools lists all pools with capacity/allocation/available
+- Wired up in main.go with separate storageSvc instance
+- Files changed: internal/service/storage.go, internal/service/storage_test.go, internal/handler/storage.go, internal/handler/storage_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - ConnectListAllStoragePools(-1, 0) returns all pools including inactive; better than ConnectListStoragePools
+  - StoragePoolDefineXML takes (xml, flags uint32) not StoragePoolCreateFlags
+  - Pool creation flow: define XML -> build directory -> create/start -> get info
+  - Pool existence check via StoragePoolLookupByName: nil error means exists
+  - StoragePoolUsage type already defined in host.go, reused across services
 ---
