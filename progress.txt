@@ -437,3 +437,23 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Test isolation: use skipIfNoXorriso helper when external command required
   - Filename sanitization replaces special chars (spaces, slashes, colons, *, ?, <, >, |) with underscores
 ---
+
+## 2026-02-08 13:15:37 - US-028
+- Created s6 service definition for kvmd-api in rootfs/etc/s6-overlay/s6-rc.d/kvmd-api/
+- Service type: longrun, runs /usr/local/bin/kvmd-api
+- Service depends on libvirtd (via dependencies.d/libvirtd)
+- Updated Dockerfile with multi-stage build: golang:1.25-alpine for builder, debian:bookworm-slim for base
+- Builder stage compiles Go binary with CGO_ENABLED=0 GOOS=linux
+- Binary copied to /usr/local/bin/kvmd-api in base image
+- Added xorriso package for cloud-init ISO generation
+- Created /var/lib/kvmd/cloud-init directory for seed ISOs
+- Registered service by touching /etc/s6-overlay/s6-rc.d/user/contents.d/kvmd-api
+- s6-overlay automatically restarts crashed longrun services
+- Files changed: Dockerfile, rootfs/etc/s6-overlay/s6-rc.d/kvmd-api/*
+- **Learnings for future iterations:**
+  - go.mod requires Go >= 1.25.5, need golang:1.25-alpine for Dockerfile
+  - Multi-stage build: builder compiles binary, base image contains runtime dependencies only
+  - s6 service registration: touch user/contents.d/<service> to enable
+  - longrun type with execlineb shebang runs supervised process with auto-restart
+  - xorriso package needed in base image for cloud-init seed ISO generation
+---

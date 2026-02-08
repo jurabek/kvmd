@@ -1,3 +1,17 @@
+# Build stage for Go binary
+FROM golang:1.25-alpine AS builder
+
+WORKDIR /src
+
+# Copy go modules
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Copy source and build
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o kvmd-api ./cmd/kvmd-api
+
+# Runtime stage
 FROM debian:bookworm-slim AS base
 
 ARG S6_OVERLAY_VERSION=3.2.0.2
@@ -11,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     dnsmasq \
     ovmf \
     virtinst \
+    xorriso \
     iproute2 \
     iptables \
     xz-utils \
@@ -25,8 +40,11 @@ RUN tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz && rm /tmp/s6-overlay-noarch.ta
 ADD https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-x86_64.tar.xz /tmp
 RUN tar -C / -Jxpf /tmp/s6-overlay-x86_64.tar.xz && rm /tmp/s6-overlay-x86_64.tar.xz
 
+# Copy Go binary from builder
+COPY --from=builder /src/kvmd-api /usr/local/bin/kvmd-api
+
 # Create required directories
-RUN mkdir -p /var/lib/kvmd/images /var/lib/kvmd/isos
+RUN mkdir -p /var/lib/kvmd/images /var/lib/kvmd/isos /var/lib/kvmd/cloud-init
 
 # s6 service: virtlogd
 COPY rootfs/etc/s6-overlay/s6-rc.d/virtlogd/type /etc/s6-overlay/s6-rc.d/virtlogd/type
@@ -39,6 +57,12 @@ COPY rootfs/etc/s6-overlay/s6-rc.d/libvirtd/type /etc/s6-overlay/s6-rc.d/libvirt
 COPY rootfs/etc/s6-overlay/s6-rc.d/libvirtd/run /etc/s6-overlay/s6-rc.d/libvirtd/run
 COPY rootfs/etc/s6-overlay/s6-rc.d/libvirtd/dependencies.d /etc/s6-overlay/s6-rc.d/libvirtd/dependencies.d
 RUN touch /etc/s6-overlay/s6-rc.d/user/contents.d/libvirtd
+
+# s6 service: kvmd-api
+COPY rootfs/etc/s6-overlay/s6-rc.d/kvmd-api/type /etc/s6-overlay/s6-rc.d/kvmd-api/type
+COPY rootfs/etc/s6-overlay/s6-rc.d/kvmd-api/run /etc/s6-overlay/s6-rc.d/kvmd-api/run
+COPY rootfs/etc/s6-overlay/s6-rc.d/kvmd-api/dependencies.d /etc/s6-overlay/s6-rc.d/kvmd-api/dependencies.d
+RUN touch /etc/s6-overlay/s6-rc.d/user/contents.d/kvmd-api
 
 # s6 oneshot: init-kvmd (creates default network and storage pool)
 COPY rootfs/etc/s6-overlay/s6-rc.d/init-kvmd/type /etc/s6-overlay/s6-rc.d/init-kvmd/type
