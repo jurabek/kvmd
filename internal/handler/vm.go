@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
+	"github.com/jurabek/kvmd/internal/proxy"
 	"github.com/jurabek/kvmd/internal/service"
 )
 
@@ -47,6 +49,7 @@ func AddVMRoute(mux *http.ServeMux, svc vmService) {
 	mux.HandleFunc("POST /api/vms/{id}/snapshots", h.createSnapshot)
 	mux.HandleFunc("POST /api/vms/{id}/snapshots/{name}/revert", h.revertSnapshot)
 	mux.HandleFunc("DELETE /api/vms/{id}/snapshots/{name}", h.deleteSnapshot)
+	mux.HandleFunc("GET /api/vms/{id}/console", h.console)
 }
 
 func (h *VMHandler) listVMs(w http.ResponseWriter, r *http.Request) {
@@ -290,5 +293,30 @@ func (h *VMHandler) deleteSnapshot(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
 		slog.Error("encode response failed", slog.String("error", err.Error()))
+	}
+}
+
+func (h *VMHandler) console(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	vm, err := h.svc.GetVM(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		slog.Error("get vm failed", slog.String("error", err.Error()), slog.String("id", id))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	if vm.VNCPort <= 0 {
+		http.Error(w, `{"error":"vnc not available"}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	target := fmt.Sprintf("127.0.0.1:%d", vm.VNCPort)
+	if err := proxy.ProxyWebSocketToTCP(w, r, target); err != nil {
+		slog.Error("websocket proxy failed", slog.String("error", err.Error()), slog.String("id", id))
 	}
 }

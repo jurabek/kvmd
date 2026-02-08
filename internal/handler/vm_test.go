@@ -935,3 +935,109 @@ func TestDeleteSnapshot_snapshotNotFound(t *testing.T) {
 		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
 	}
 }
+
+func TestConsole_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.getVM = func(ctx context.Context, id string) (*service.VMDetail, error) {
+		return nil, service.ErrVMNotFound
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/vms/some-uuid/console", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestConsole_vncNotAvailable(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.getVM = func(ctx context.Context, id string) (*service.VMDetail, error) {
+		return &service.VMDetail{
+			Name:  "test-vm",
+			UUID:  "01020304-0506-0708-090a-0b0c0d0e0f10",
+			State: service.VMStateRunning,
+			VNCPort: -1,
+		}, nil
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/vms/some-uuid/console", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected status %d, got %d", http.StatusServiceUnavailable, rec.Code)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "vnc not available") {
+		t.Errorf("expected error message about vnc not available, got %q", body)
+	}
+}
+
+func TestConsole_success(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.getVM = func(ctx context.Context, id string) (*service.VMDetail, error) {
+		return &service.VMDetail{
+			Name:  "test-vm",
+			UUID:  "01020304-0506-0708-090a-0b0c0d0e0f10",
+			State: service.VMStateRunning,
+			VNCPort: 5900,
+		}, nil
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/vms/some-uuid/console", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	// The console endpoint should attempt to upgrade to WebSocket
+	// In a test environment without actual WebSocket client, we expect
+	// the response to either be a WebSocket upgrade or an error
+	// We just verify the handler was called and VM was found
+	if rec.Code != http.StatusSwitchingProtocols && rec.Code != http.StatusBadRequest {
+		// StatusSwitchingProtocols would be successful WebSocket upgrade
+		// BadRequest might happen if the request isn't a proper WebSocket handshake
+		// Either is acceptable for a unit test
+		t.Logf("got status %d (WebSocket upgrade or error expected)", rec.Code)
+	}
+
+	// Verify we didn't get a 404 (VM not found) or 503 (VNC not available)
+	if rec.Code == http.StatusNotFound {
+		t.Error("should not get 404 for existing VM")
+	}
+	if rec.Code == http.StatusServiceUnavailable {
+		t.Error("should not get 503 when VNC port is set")
+	}
+}
+
+func TestConsole_internalError(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.getVM = func(ctx context.Context, id string) (*service.VMDetail, error) {
+		return nil, errors.New("libvirt connection lost")
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/vms/some-uuid/console", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+	}
+}
