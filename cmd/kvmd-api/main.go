@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/jurabek/kvmd/internal/eventbus"
@@ -15,6 +16,28 @@ import (
 	"github.com/jurabek/kvmd/internal/static"
 	"github.com/jurabek/kvmd/internal/uid"
 )
+
+// spaHandler wraps the static handler to serve index.html for all non-API routes
+type spaHandler struct {
+	h http.Handler
+}
+
+func (s *spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Only handle GET requests
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Don't handle API routes
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// Serve the SPA (which handles fallback to index.html)
+	s.h.ServeHTTP(w, r)
+}
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -52,10 +75,12 @@ func main() {
 	mux.Handle("GET /api/ws", wsHandler)
 
 	// Serve React SPA for all non-API routes
-	spaHandler := handler.NewStaticHandler(static.FS)
-	mux.Handle("GET /", spaHandler)
-	mux.Handle("GET /assets/", spaHandler)
-	mux.Handle("GET /index.html", spaHandler)
+	// In Go 1.22+, use the /{path} pattern to catch all unmatched paths
+	spaWrapper := &spaHandler{h: handler.NewStaticHandler(static.FS)}
+	mux.Handle("GET /assets/{path}", spaWrapper)
+	// Catch-all for SPA routes - must be registered AFTER API routes
+	// The /{path} pattern matches any single-segment path
+	mux.Handle("GET /{path}", spaWrapper)
 
 	addr := ":8080"
 	slog.Info("starting kvmd-api server", slog.String("addr", addr))

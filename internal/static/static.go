@@ -2,5 +2,5 @@ package static
 
 import "embed"
 
-//go:embed web/dist
+//go:embed dist
 var FS embed.FS
