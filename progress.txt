@@ -457,3 +457,21 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - longrun type with execlineb shebang runs supervised process with auto-restart
   - xorriso package needed in base image for cloud-init seed ISO generation
 ---
+
+## 2026-02-08 13:18:51 - US-029
+- Created web/ directory with Vite + React + TypeScript project
+- Installed Tailwind CSS v4 (@tailwindcss/postcss, @tailwindcss/vite)
+- Updated vite.config.ts to include tailwindcss plugin
+- Updated postcss.config.js for @tailwindcss/postcss
+- Created src/lib/api.ts with fetch wrapper pointing to /api
+- API client includes interfaces for VM, HostInfo, OSTemplate
+- fetchAPI function handles errors and JSON parsing
+- npm run build produces dist/ directory successfully
+- TypeScript typecheck passes with npx tsc --noEmit
+- Files changed: web/ (entire directory)
+- **Learnings for future iterations:**
+  - Tailwind CSS v4 uses @tailwindcss/postcss and @tailwindcss/vite packages
+  - Vite 7 requires tailwindcss plugin in vite.config.ts for v4
+  - class ... extends Error syntax not allowed with erasableSyntaxOnly TS option
+  - Used interface for ApiError instead of class to avoid TS issues
+---
