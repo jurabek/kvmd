@@ -44,6 +44,8 @@
 - ISO service is filesystem-based (not libvirt); uses isoFS interface for testability
 - Multipart upload: r.FormFile("file") returns (multipart.File, *multipart.FileHeader, error)
 - filepath.Base sanitizes user-provided filenames to prevent path traversal
+- go-libvirt OptString is []string - check len > 0 and use [0] to get value
+- NetworkDestroy stops active network; NetworkUndefine removes definition (both needed for full delete)
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -312,4 +314,17 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - NetworkDefineXML + NetworkCreate to define and start network
   - Subnet in libvirt XML is address + prefix (e.g. "192.168.122.0" + "24")
   - POST /api/networks uses "type" field to dispatch to nat or bridge creation
+---
+
+## 2026-02-08 - US-019
+- Added DELETE /api/networks/{name}: destroys active network, undefines it; 409 if VMs attached
+- Added GET /api/networks/{name}/leases: returns DHCP lease list
+- Network in-use check: scans all domain XMLs for source network attribute
+- Files changed: internal/service/network.go, internal/service/network_test.go, internal/handler/network.go, internal/handler/network_test.go
+- **Learnings for future iterations:**
+  - go-libvirt NetworkDestroy stops active network; NetworkUndefine removes definition
+  - go-libvirt NetworkGetDhcpLeases(net, OptString{}, -1, 0) for all leases
+  - OptString is []string in go-libvirt - check len > 0 and index [0] to access value
+  - Network-in-use check requires scanning domain XMLs for source network='name' attribute
+  - NetworkDhcpLease fields: Ipaddr, Expirytime, Mac (OptString), Hostname (OptString)
 ---
