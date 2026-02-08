@@ -343,3 +343,15 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Snapshot XML format: `<domainsnapshot><name>...</name><description>...</description></domainsnapshot>`
   - DomainSnapshot struct has Name and Dom fields
 ---
+
+## 2026-02-08 - US-021
+- Added POST /api/vms/{id}/snapshots/{name}/revert and DELETE /api/vms/{id}/snapshots/{name}
+- Service: RevertSnapshot uses DomainSnapshotLookupByName + DomainRevertToSnapshot
+- Service: DeleteSnapshot uses DomainSnapshotLookupByName + DomainSnapshotDelete
+- Added ErrSnapshotNotFound sentinel error; returns 404 for VM or snapshot not found
+- Files changed: internal/service/vm.go, internal/service/vm_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - go-libvirt DomainSnapshotLookupByName(dom, name, 0) looks up snapshot by name
+  - go-libvirt DomainRevertToSnapshot(snap, 0) reverts VM to snapshot state
+  - go-libvirt DomainSnapshotDelete(snap, 0) deletes snapshot (flags 0 = delete snapshot only, not children)
+---
