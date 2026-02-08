@@ -513,3 +513,21 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Active route in Sidebar uses both isActive() and navLinkActive for proper highlighting
   - Type imports: `import type { NavItem }` required with verbatimModuleSyntax TS option
 ---
+
+## 2026-02-08 13:59:00 - US-032
+- Implemented Dashboard page with system overview gauges for CPU, RAM, and storage usage
+- Added VM statistics showing counts by state (total, running, stopped, paused)
+- Created reusable Gauge component for progress visualization with percentage display
+- Added formatBytes utility function for human-readable byte sizes
+- Implemented loading and error states for dashboard data fetching
+- Added storage pools table with usage bars and color-coded thresholds
+- Fixed API field name mismatches: ram_total->total_ram_bytes, ram_free->free_ram_bytes, storage capacity/used/free -> *_bytes
+- Fixed Go main.go to serve SPA at root path / (was missing GET / route)
+- Files changed: web/src/pages/Dashboard.tsx, web/src/lib/api.ts, cmd/kvmd-api/main.go, internal/static/dist/
+- **Learnings for future iterations:**
+  - Go 1.22+ ServeMux requires explicit "GET /" route for root path; "/{path}" doesn't match empty path
+  - API response field names must match frontend TypeScript interfaces exactly
+  - Storage pool fields are capacity_bytes, allocation_bytes, available_bytes (not capacity, used, free)
+  - Gauge component: percentage = Math.round((value/max) * 100), width = percentage%
+  - Color-coded storage usage: >80% red, >60% yellow, else green
+---

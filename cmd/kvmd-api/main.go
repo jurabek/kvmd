@@ -77,6 +77,8 @@ func main() {
 	// Serve React SPA for all non-API routes
 	// In Go 1.22+, use the /{path} pattern to catch all unmatched paths
 	spaWrapper := &spaHandler{h: handler.NewStaticHandler(static.FS)}
+	// Root route
+	mux.Handle("GET /", spaWrapper)
 	mux.Handle("GET /assets/{path}", spaWrapper)
 	// Catch-all for SPA routes - must be registered AFTER API routes
 	// The /{path} pattern matches any single-segment path

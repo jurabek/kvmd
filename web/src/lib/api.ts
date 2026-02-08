@@ -12,16 +12,17 @@ export interface VM {
 export interface HostInfo {
   cpu_model: string;
   cpu_cores: number;
-  ram_total: number;
-  ram_free: number;
+  total_ram_bytes: number;
+  free_ram_bytes: number;
   libvirt_version: string;
   qemu_version: string;
-  kvm_enabled: boolean;
+  kvm_available: boolean;
   storage_pools: Array<{
     name: string;
-    capacity: number;
-    used: number;
-    free: number;
+    state: number;
+    capacity_bytes: number;
+    allocation_bytes: number;
+    available_bytes: number;
   }>;
 }
 

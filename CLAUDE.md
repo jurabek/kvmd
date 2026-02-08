@@ -120,3 +120,4 @@ If there are still stories with `passes: false`, end your response normally (ano
 - Commit frequently
 - Keep CI green
 - Read the Codebase Patterns section in progress.txt before starting
+- When you test current OS fully supports KVM, so you can use the `--kvm` flag to enable KVM support.
