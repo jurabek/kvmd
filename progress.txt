@@ -287,3 +287,14 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - filepath.Base sanitizes path traversal attempts in user-provided filenames
   - Case-insensitive extension check: strings.ToLower before HasSuffix
 ---
+
+## 2026-02-08 - US-017
+- ISO download API already implemented as part of US-016 (DownloadISO, GetDownloadProgress in service and handler)
+- POST /api/storage/isos/download: async download, returns 202 with download ID
+- GET /api/storage/isos/download/{id}: returns progress (bytes_downloaded, total_bytes, percent, done, error)
+- Files changed: none (already complete)
+- **Learnings for future iterations:**
+  - async download pattern: spawn goroutine, track progress in sync.RWMutex-protected map
+  - httpDoer interface for testable HTTP client injection
+  - idGenerator interface for testable ID generation (uid.Generator production impl)
+---
