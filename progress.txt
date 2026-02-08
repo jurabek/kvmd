@@ -298,3 +298,18 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - httpDoer interface for testable HTTP client injection
   - idGenerator interface for testable ID generation (uid.Generator production impl)
 ---
+
+## 2026-02-08 - US-018
+- Created internal/service/network.go with NetworkService (ListNetworks, CreateNATNetwork, CreateBridgeNetwork)
+- Created internal/handler/network.go with GET /api/networks and POST /api/networks (type: nat/bridge)
+- networkProvider interface wraps go-libvirt network methods
+- NetworkXML parsed to extract type, subnet, DHCP range from libvirt XML
+- Files changed: internal/service/network.go, internal/service/network_test.go, internal/handler/network.go, internal/handler/network_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - ConnectListAllNetworks(-1, 0) returns all networks (active+inactive)
+  - NetworkIsActive returns int32 (1=active, 0=inactive)
+  - NetworkGetXMLDesc returns XML to parse type/subnet/DHCP info
+  - NetworkDefineXML + NetworkCreate to define and start network
+  - Subnet in libvirt XML is address + prefix (e.g. "192.168.122.0" + "24")
+  - POST /api/networks uses "type" field to dispatch to nat or bridge creation
+---
