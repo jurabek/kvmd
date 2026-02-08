@@ -386,3 +386,21 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - ReadMessage returns 3 values (messageType, data, error) in gorilla/websocket
   - Connection close from unreachable backend returns "close 1006 (abnormal closure): unexpected EOF"
 ---
+
+## 2026-02-08 13:02:46 - US-025
+- Added WebSocket progress events for ISO upload and download operations
+- Added EventISOUploadProgress and EventISODownloadProgress to eventbus
+- ISOService now accepts eventPublisher interface and publishes progress events
+- Download progress events emit at start (0%) and every percent change, with error events on failure
+- Upload progress events emit at completion (100%, done=true)
+- Added NewISOServiceWithEvents constructor for dependency injection
+- Updated main.go to use NewISOServiceWithEvents with hub
+- Added tests for upload/download progress event publishing using mockEventPublisher
+- Files changed: internal/eventbus/eventbus.go, internal/service/iso.go, internal/service/iso_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - eventPublisher interface already defined in vm.go - reuse across services, don't redefine
+  - Progress events use same data structure as progress tracking: filename, bytes, total, percent, done, error
+  - For uploads, simple approach: just emit completion event since UploadISO reads full reader before returning
+  - For downloads, emit events during the async goroutine with progress tracking
+  - When adding events to existing service, create new constructor with "WithEvents" suffix to avoid breaking existing code
+---
