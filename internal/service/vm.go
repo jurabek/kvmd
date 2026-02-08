@@ -101,8 +101,11 @@ type vmDomainProvider interface {
 	DomainReboot(Dom golibvirt.Domain, Flags golibvirt.DomainRebootFlagValues) error
 	DomainSuspend(Dom golibvirt.Domain) error
 	DomainResume(Dom golibvirt.Domain) error
+	DomainUndefineFlags(Dom golibvirt.Domain, Flags golibvirt.DomainUndefineFlagsValues) error
 	StoragePoolLookupByName(Name string) (golibvirt.StoragePool, error)
 	StorageVolCreateXML(Pool golibvirt.StoragePool, XML string, Flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
+	StorageVolLookupByPath(Path string) (golibvirt.StorageVol, error)
+	StorageVolDelete(Vol golibvirt.StorageVol, Flags golibvirt.StorageVolDeleteFlags) error
 }
 
 type VMService struct {
@@ -364,6 +367,52 @@ func (s *VMService) RebootVM(ctx context.Context, id string) error {
 	if err := s.lv.DomainReboot(dom, 0); err != nil {
 		return fmt.Errorf("reboot domain: %w", err)
 	}
+	return nil
+}
+
+func (s *VMService) DeleteVM(ctx context.Context, id string, deleteDisks bool) error {
+	dom, state, err := s.lookupDomainWithState(id)
+	if err != nil {
+		return err
+	}
+
+	// Force stop if running or paused
+	if state == golibvirt.DomainRunning || state == golibvirt.DomainPaused {
+		if err := s.lv.DomainDestroy(dom); err != nil {
+			return fmt.Errorf("force stop domain: %w", err)
+		}
+	}
+
+	// Get disk paths before undefining if we need to delete them
+	var diskPaths []string
+	if deleteDisks {
+		xmlDesc, err := s.lv.DomainGetXMLDesc(dom, 0)
+		if err == nil {
+			detail := parseVMDetail(xmlDesc)
+			for _, disk := range detail.disks {
+				if disk.Path != "" && disk.Device == "disk" {
+					diskPaths = append(diskPaths, disk.Path)
+				}
+			}
+		}
+	}
+
+	if err := s.lv.DomainUndefineFlags(dom, 0); err != nil {
+		return fmt.Errorf("undefine domain: %w", err)
+	}
+
+	if deleteDisks {
+		for _, path := range diskPaths {
+			vol, err := s.lv.StorageVolLookupByPath(path)
+			if err != nil {
+				continue // volume may not be managed by libvirt
+			}
+			if err := s.lv.StorageVolDelete(vol, 0); err != nil {
+				return fmt.Errorf("delete volume %s: %w", path, err)
+			}
+		}
+	}
+
 	return nil
 }
 

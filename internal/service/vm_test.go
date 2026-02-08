@@ -9,20 +9,23 @@ import (
 )
 
 type mockVMLibvirt struct {
-	listDomains    func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
-	domainInfo     func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
-	domainXML      func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
-	domainLookup   func(golibvirt.UUID) (golibvirt.Domain, error)
-	domainIfAddrs  func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
-	domainDefine   func(string) (golibvirt.Domain, error)
-	domainCreate   func(golibvirt.Domain) error
-	domainShutdown func(golibvirt.Domain) error
-	domainDestroy  func(golibvirt.Domain) error
-	domainReboot   func(golibvirt.Domain, golibvirt.DomainRebootFlagValues) error
-	domainSuspend  func(golibvirt.Domain) error
-	domainResume   func(golibvirt.Domain) error
-	poolLookup     func(string) (golibvirt.StoragePool, error)
-	volCreate      func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
+	listDomains         func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
+	domainInfo          func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
+	domainXML           func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
+	domainLookup        func(golibvirt.UUID) (golibvirt.Domain, error)
+	domainIfAddrs       func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
+	domainDefine        func(string) (golibvirt.Domain, error)
+	domainCreate        func(golibvirt.Domain) error
+	domainShutdown      func(golibvirt.Domain) error
+	domainDestroy       func(golibvirt.Domain) error
+	domainReboot        func(golibvirt.Domain, golibvirt.DomainRebootFlagValues) error
+	domainSuspend       func(golibvirt.Domain) error
+	domainResume        func(golibvirt.Domain) error
+	domainUndefineFlags func(golibvirt.Domain, golibvirt.DomainUndefineFlagsValues) error
+	poolLookup          func(string) (golibvirt.StoragePool, error)
+	volCreate           func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
+	volLookupByPath     func(string) (golibvirt.StorageVol, error)
+	volDelete           func(golibvirt.StorageVol, golibvirt.StorageVolDeleteFlags) error
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {
@@ -110,6 +113,27 @@ func (m *mockVMLibvirt) DomainSuspend(dom golibvirt.Domain) error {
 func (m *mockVMLibvirt) DomainResume(dom golibvirt.Domain) error {
 	if m.domainResume != nil {
 		return m.domainResume(dom)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainUndefineFlags(dom golibvirt.Domain, flags golibvirt.DomainUndefineFlagsValues) error {
+	if m.domainUndefineFlags != nil {
+		return m.domainUndefineFlags(dom, flags)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) StorageVolLookupByPath(path string) (golibvirt.StorageVol, error) {
+	if m.volLookupByPath != nil {
+		return m.volLookupByPath(path)
+	}
+	return golibvirt.StorageVol{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) StorageVolDelete(vol golibvirt.StorageVol, flags golibvirt.StorageVolDeleteFlags) error {
+	if m.volDelete != nil {
+		return m.volDelete(vol, flags)
 	}
 	return errors.New("not implemented")
 }
@@ -1140,5 +1164,174 @@ func TestResumeVM_libvirtError(t *testing.T) {
 	err := svc.ResumeVM(context.Background(), testVMID)
 	if err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func newDeleteMock(state golibvirt.DomainState) *mockVMLibvirt {
+	mock := newPowerMock(state)
+	mock.domainXML = func(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error) {
+		return testDomainXML, nil
+	}
+	mock.domainUndefineFlags = func(dom golibvirt.Domain, flags golibvirt.DomainUndefineFlagsValues) error {
+		return nil
+	}
+	mock.volLookupByPath = func(path string) (golibvirt.StorageVol, error) {
+		return golibvirt.StorageVol{Pool: "default", Name: "test.qcow2", Key: path}, nil
+	}
+	mock.volDelete = func(vol golibvirt.StorageVol, flags golibvirt.StorageVolDeleteFlags) error {
+		return nil
+	}
+	return mock
+}
+
+func TestDeleteVM_shutoff(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestDeleteVM_running_forceStops(t *testing.T) {
+	t.Parallel()
+	destroyed := false
+	mock := newDeleteMock(golibvirt.DomainRunning)
+	mock.domainDestroy = func(dom golibvirt.Domain) error {
+		destroyed = true
+		return nil
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !destroyed {
+		t.Error("expected domain to be force-stopped")
+	}
+}
+
+func TestDeleteVM_paused_forceStops(t *testing.T) {
+	t.Parallel()
+	destroyed := false
+	mock := newDeleteMock(golibvirt.DomainPaused)
+	mock.domainDestroy = func(dom golibvirt.Domain) error {
+		destroyed = true
+		return nil
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !destroyed {
+		t.Error("expected domain to be force-stopped")
+	}
+}
+
+func TestDeleteVM_withDisks(t *testing.T) {
+	t.Parallel()
+	deletedPaths := []string{}
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	mock.volDelete = func(vol golibvirt.StorageVol, flags golibvirt.StorageVolDeleteFlags) error {
+		deletedPaths = append(deletedPaths, vol.Key)
+		return nil
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(deletedPaths) != 1 {
+		t.Fatalf("expected 1 deleted volume, got %d", len(deletedPaths))
+	}
+	if deletedPaths[0] != "/var/lib/kvmd/images/test.qcow2" {
+		t.Errorf("expected path /var/lib/kvmd/images/test.qcow2, got %q", deletedPaths[0])
+	}
+}
+
+func TestDeleteVM_notFound(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, false)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestDeleteVM_invalidUUID(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), "not-a-uuid", false)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestDeleteVM_destroyError(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainRunning)
+	mock.domainDestroy = func(dom golibvirt.Domain) error {
+		return errors.New("destroy failed")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestDeleteVM_undefineError(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	mock.domainUndefineFlags = func(dom golibvirt.Domain, flags golibvirt.DomainUndefineFlagsValues) error {
+		return errors.New("undefine failed")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestDeleteVM_volDeleteError(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	mock.volDelete = func(vol golibvirt.StorageVol, flags golibvirt.StorageVolDeleteFlags) error {
+		return errors.New("vol delete failed")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, true)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestDeleteVM_volLookupNotFound_skips(t *testing.T) {
+	t.Parallel()
+	mock := newDeleteMock(golibvirt.DomainShutoff)
+	mock.volLookupByPath = func(path string) (golibvirt.StorageVol, error) {
+		return golibvirt.StorageVol{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteVM(context.Background(), testVMID, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

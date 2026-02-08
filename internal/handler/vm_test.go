@@ -23,6 +23,7 @@ type mockVMService struct {
 	rebootVM    func(ctx context.Context, id string) error
 	pauseVM     func(ctx context.Context, id string) error
 	resumeVM    func(ctx context.Context, id string) error
+	deleteVM    func(ctx context.Context, id string, deleteDisks bool) error
 }
 
 func (m *mockVMService) ListVMs(ctx context.Context) ([]service.VMSummary, error) {
@@ -81,6 +82,13 @@ func (m *mockVMService) PauseVM(ctx context.Context, id string) error {
 func (m *mockVMService) ResumeVM(ctx context.Context, id string) error {
 	if m.resumeVM != nil {
 		return m.resumeVM(ctx, id)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMService) DeleteVM(ctx context.Context, id string, deleteDisks bool) error {
+	if m.deleteVM != nil {
+		return m.deleteVM(ctx, id, deleteDisks)
 	}
 	return errors.New("not implemented")
 }
@@ -587,4 +595,93 @@ func TestResumeVM_handler_internalError(t *testing.T) {
 	testPowerAction(t, http.MethodPost, "/api/vms/some-uuid/resume", func(m *mockVMService) {
 		m.resumeVM = func(ctx context.Context, id string) error { return errors.New("libvirt error") }
 	}, http.StatusInternalServerError)
+}
+
+func testDeleteVM(t *testing.T, path string, mockFn func(*mockVMService), wantStatus int) {
+	t.Helper()
+	mock := newHandlerMock()
+	mockFn(mock)
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, path, nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != wantStatus {
+		t.Errorf("expected status %d, got %d", wantStatus, rec.Code)
+	}
+}
+
+func TestDeleteVM_handler_success(t *testing.T) {
+	t.Parallel()
+	testDeleteVM(t, "/api/vms/some-uuid", func(m *mockVMService) {
+		m.deleteVM = func(ctx context.Context, id string, deleteDisks bool) error {
+			if deleteDisks {
+				t.Error("expected deleteDisks=false")
+			}
+			return nil
+		}
+	}, http.StatusOK)
+}
+
+func TestDeleteVM_handler_withDeleteDisks(t *testing.T) {
+	t.Parallel()
+	testDeleteVM(t, "/api/vms/some-uuid?delete_disks=true", func(m *mockVMService) {
+		m.deleteVM = func(ctx context.Context, id string, deleteDisks bool) error {
+			if !deleteDisks {
+				t.Error("expected deleteDisks=true")
+			}
+			return nil
+		}
+	}, http.StatusOK)
+}
+
+func TestDeleteVM_handler_notFound(t *testing.T) {
+	t.Parallel()
+	testDeleteVM(t, "/api/vms/some-uuid", func(m *mockVMService) {
+		m.deleteVM = func(ctx context.Context, id string, deleteDisks bool) error {
+			return service.ErrVMNotFound
+		}
+	}, http.StatusNotFound)
+}
+
+func TestDeleteVM_handler_internalError(t *testing.T) {
+	t.Parallel()
+	testDeleteVM(t, "/api/vms/some-uuid", func(m *mockVMService) {
+		m.deleteVM = func(ctx context.Context, id string, deleteDisks bool) error {
+			return errors.New("libvirt error")
+		}
+	}, http.StatusInternalServerError)
+}
+
+func TestDeleteVM_handler_responseBody(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.deleteVM = func(ctx context.Context, id string, deleteDisks bool) error { return nil }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/vms/some-uuid", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	ct := rec.Header().Get("Content-Type")
+	if ct != "application/json" {
+		t.Errorf("expected Content-Type application/json, got %q", ct)
+	}
+
+	var resp map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp["status"] != "ok" {
+		t.Errorf("expected status ok, got %q", resp["status"])
+	}
 }

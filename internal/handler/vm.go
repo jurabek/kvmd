@@ -20,6 +20,7 @@ type vmService interface {
 	RebootVM(ctx context.Context, id string) error
 	PauseVM(ctx context.Context, id string) error
 	ResumeVM(ctx context.Context, id string) error
+	DeleteVM(ctx context.Context, id string, deleteDisks bool) error
 }
 
 type VMHandler struct {
@@ -37,6 +38,7 @@ func AddVMRoute(mux *http.ServeMux, svc vmService) {
 	mux.HandleFunc("POST /api/vms/{id}/reboot", h.rebootVM)
 	mux.HandleFunc("POST /api/vms/{id}/pause", h.pauseVM)
 	mux.HandleFunc("POST /api/vms/{id}/resume", h.resumeVM)
+	mux.HandleFunc("DELETE /api/vms/{id}", h.deleteVM)
 }
 
 func (h *VMHandler) listVMs(w http.ResponseWriter, r *http.Request) {
@@ -161,4 +163,26 @@ func (h *VMHandler) pauseVM(w http.ResponseWriter, r *http.Request) {
 
 func (h *VMHandler) resumeVM(w http.ResponseWriter, r *http.Request) {
 	h.handlePowerAction(w, r, "resume", h.svc.ResumeVM)
+}
+
+func (h *VMHandler) deleteVM(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	deleteDisks := r.URL.Query().Get("delete_disks") == "true"
+
+	err := h.svc.DeleteVM(r.Context(), id, deleteDisks)
+	if err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		slog.Error("delete vm failed", slog.String("error", err.Error()), slog.String("id", id))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+		slog.Error("encode response failed", slog.String("error", err.Error()))
+	}
 }
