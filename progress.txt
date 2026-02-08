@@ -355,3 +355,17 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - go-libvirt DomainRevertToSnapshot(snap, 0) reverts VM to snapshot state
   - go-libvirt DomainSnapshotDelete(snap, 0) deletes snapshot (flags 0 = delete snapshot only, not children)
 ---
+
+## 2026-02-08 - US-022
+- Added GET /api/host/iommu and GET /api/host/pci endpoints
+- PCIService in internal/service/pci.go reads /sys/kernel/iommu_groups and /sys/bus/pci/devices
+- pciFS interface for testability (ReadDir, ReadFile, Readlink)
+- Added pciLister interface to host handler; AddHostRoute now takes pciLister as second dependency
+- Files changed: internal/service/pci.go, internal/service/pci_test.go, internal/handler/host.go, internal/handler/host_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - IOMMU groups at /sys/kernel/iommu_groups/{id}/devices/ contains device symlinks
+  - PCI device info at /sys/bus/pci/devices/{addr}/{vendor,device,class,driver}
+  - Driver binding status from readlink /sys/bus/pci/devices/{addr}/driver -> filepath.Base gives driver name
+  - pciFS interface pattern mirrors isoFS for filesystem abstraction
+  - When adding new route groups to an existing handler (AddHostRoute), update all tests using that function
+---
