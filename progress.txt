@@ -36,6 +36,14 @@
 - go-libvirt DomainSuspend pauses a running domain; DomainResume resumes a paused domain
 - go-libvirt DomainUndefineFlags(dom, 0) undefines a domain; StorageVolLookupByPath + StorageVolDelete for disk cleanup
 - Delete pattern: force-stop if running/paused, get disk paths from XML, undefine, then optionally delete volumes
+- go-libvirt StorageVolGetInfo returns (int8, uint64, uint64, error) - Type is int8 not uint8
+- StoragePoolListAllVolumes(pool, -1, 0) lists all volumes; StorageVolLookupByName(pool, name) for lookup
+- Volume format from StorageVolGetXMLDesc XML: volume > target > format[@type]
+- ConnectListAllStoragePools(-1, 0) lists all pools (active+inactive); prefer over ConnectListStoragePools which only returns active pool names
+- Storage service uses separate storagePoolProvider interface (not shared with VM/Host services)
+- ISO service is filesystem-based (not libvirt); uses isoFS interface for testability
+- Multipart upload: r.FormFile("file") returns (multipart.File, *multipart.FileHeader, error)
+- filepath.Base sanitizes user-provided filenames to prevent path traversal
 
 # Ralph Progress Log
 Started: Sat Feb  7 11:54:43 PM CET 2026
@@ -246,4 +254,36 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Pool creation flow: define XML -> build directory -> create/start -> get info
   - Pool existence check via StoragePoolLookupByName: nil error means exists
   - StoragePoolUsage type already defined in host.go, reused across services
+---
+
+## 2026-02-08 - US-015
+- Created storage volume CRUD: ListVolumes, CreateVolume, DeleteVolume in StorageService
+- Extended storagePoolProvider interface with 6 volume methods (StoragePoolListAllVolumes, StorageVolGetInfo, StorageVolGetXMLDesc, StorageVolCreateXML, StorageVolDelete, StorageVolLookupByName)
+- Handler endpoints: GET /api/storage/volumes?pool=, POST /api/storage/volumes, DELETE /api/storage/volumes/{name}?pool=
+- Volume format parsed from XML desc (StorageVolGetXMLDesc)
+- 404 returned for pool not found and volume not found
+- Files changed: internal/service/storage.go, internal/service/storage_test.go, internal/handler/storage.go, internal/handler/storage_test.go
+- **Learnings for future iterations:**
+  - go-libvirt StorageVolGetInfo returns (int8, uint64, uint64, error) - Type field is int8 not uint8
+  - StoragePoolListAllVolumes(pool, -1, 0) lists all volumes in a pool
+  - StorageVolLookupByName(pool, name) looks up volume by name within a pool
+  - Volume format comes from StorageVolGetXMLDesc XML: volume > target > format[@type]
+  - Default pool name "default" used when query param omitted
+---
+
+## 2026-02-08 - US-016
+- Created internal/service/iso.go with ISOService (ListISOs, UploadISO) - filesystem-based, not libvirt
+- Created internal/handler/iso.go with GET /api/storage/isos and POST /api/storage/isos/upload (multipart)
+- isoFS interface abstracts filesystem operations for testability (ReadDir, Stat, CreateFile)
+- ListISOs filters directory entries to only .iso files, skips directories and non-ISO files
+- UploadISO validates .iso extension (case-insensitive), uses filepath.Base to prevent path traversal
+- Returns 400 for invalid extension, 201 with ISOInfo on success
+- Wired up in main.go with isoSvc at /var/lib/kvmd/isos
+- Files changed: internal/service/iso.go, internal/service/iso_test.go, internal/handler/iso.go, internal/handler/iso_test.go, cmd/kvmd-api/main.go
+- **Learnings for future iterations:**
+  - ISO operations are filesystem-based, not libvirt - separate service with FS interface
+  - isoFS interface pattern: ReadDir + Stat + CreateFile for testable filesystem operations
+  - Multipart upload handler: r.FormFile("file") returns file + header; header.Filename for original name
+  - filepath.Base sanitizes path traversal attempts in user-provided filenames
+  - Case-insensitive extension check: strings.ToLower before HasSuffix
 ---

@@ -29,12 +29,14 @@ func main() {
 	hostSvc := service.NewHostService(lvClient.Libvirt())
 	vmSvc := service.NewVMService(lvClient.Libvirt())
 	storageSvc := service.NewStorageService(lvClient.Libvirt())
+	isoSvc := service.NewISOService("/var/lib/kvmd/isos")
 
 	mux := http.NewServeMux()
 	handler.AddHealthRoute(mux)
 	handler.AddHostRoute(mux, hostSvc)
 	handler.AddVMRoute(mux, vmSvc)
 	handler.AddStorageRoute(mux, storageSvc)
+	handler.AddISORoute(mux, isoSvc)
 
 	addr := ":8080"
 	slog.Info("starting kvmd-api server", slog.String("addr", addr))
