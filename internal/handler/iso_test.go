@@ -16,8 +16,10 @@ import (
 )
 
 type mockISOService struct {
-	listISOs  func(ctx context.Context) ([]service.ISOInfo, error)
-	uploadISO func(ctx context.Context, filename string, r io.Reader) (*service.ISOInfo, error)
+	listISOs            func(ctx context.Context) ([]service.ISOInfo, error)
+	uploadISO           func(ctx context.Context, filename string, r io.Reader) (*service.ISOInfo, error)
+	downloadISO         func(ctx context.Context, url, filename string) (*service.DownloadProgress, error)
+	getDownloadProgress func(ctx context.Context, id string) (*service.DownloadProgress, error)
 }
 
 func (m *mockISOService) ListISOs(ctx context.Context) ([]service.ISOInfo, error) {
@@ -26,6 +28,14 @@ func (m *mockISOService) ListISOs(ctx context.Context) ([]service.ISOInfo, error
 
 func (m *mockISOService) UploadISO(ctx context.Context, filename string, r io.Reader) (*service.ISOInfo, error) {
 	return m.uploadISO(ctx, filename, r)
+}
+
+func (m *mockISOService) DownloadISO(ctx context.Context, url, filename string) (*service.DownloadProgress, error) {
+	return m.downloadISO(ctx, url, filename)
+}
+
+func (m *mockISOService) GetDownloadProgress(ctx context.Context, id string) (*service.DownloadProgress, error) {
+	return m.getDownloadProgress(ctx, id)
 }
 
 func TestListISOs_handler_success(t *testing.T) {
@@ -229,5 +239,154 @@ func TestUploadISO_handler_serviceError(t *testing.T) {
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+	}
+}
+
+func TestDownloadISO_handler_success(t *testing.T) {
+	t.Parallel()
+	mock := &mockISOService{
+		downloadISO: func(ctx context.Context, url, filename string) (*service.DownloadProgress, error) {
+			return &service.DownloadProgress{
+				ID:       "dl-123",
+				Filename: filename,
+			}, nil
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddISORoute(mux, mock)
+
+	body := bytes.NewBufferString(`{"url":"http://example.com/test.iso","filename":"test.iso"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/storage/isos/download", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusAccepted {
+		t.Errorf("expected status %d, got %d", http.StatusAccepted, rec.Code)
+	}
+
+	var progress service.DownloadProgress
+	if err := json.NewDecoder(rec.Body).Decode(&progress); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if progress.ID != "dl-123" {
+		t.Errorf("expected id dl-123, got %q", progress.ID)
+	}
+}
+
+func TestDownloadISO_handler_missingFields(t *testing.T) {
+	t.Parallel()
+	mock := &mockISOService{}
+
+	mux := http.NewServeMux()
+	AddISORoute(mux, mock)
+
+	body := bytes.NewBufferString(`{"url":"http://example.com/test.iso"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/storage/isos/download", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+}
+
+func TestDownloadISO_handler_invalidBody(t *testing.T) {
+	t.Parallel()
+	mock := &mockISOService{}
+
+	mux := http.NewServeMux()
+	AddISORoute(mux, mock)
+
+	body := bytes.NewBufferString(`not json`)
+	req := httptest.NewRequest(http.MethodPost, "/api/storage/isos/download", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+}
+
+func TestDownloadISO_handler_invalidExtension(t *testing.T) {
+	t.Parallel()
+	mock := &mockISOService{
+		downloadISO: func(ctx context.Context, url, filename string) (*service.DownloadProgress, error) {
+			return nil, service.ErrInvalidISOExtension
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddISORoute(mux, mock)
+
+	body := bytes.NewBufferString(`{"url":"http://example.com/file.txt","filename":"file.txt"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/storage/isos/download", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+}
+
+func TestGetDownloadProgress_handler_success(t *testing.T) {
+	t.Parallel()
+	mock := &mockISOService{
+		getDownloadProgress: func(ctx context.Context, id string) (*service.DownloadProgress, error) {
+			return &service.DownloadProgress{
+				ID:              id,
+				Filename:        "test.iso",
+				BytesDownloaded: 5000,
+				TotalBytes:      10000,
+				Percent:         50,
+				Done:            false,
+			}, nil
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddISORoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/storage/isos/download/dl-123", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	var progress service.DownloadProgress
+	if err := json.NewDecoder(rec.Body).Decode(&progress); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if progress.Percent != 50 {
+		t.Errorf("expected 50%%, got %d%%", progress.Percent)
+	}
+	if progress.BytesDownloaded != 5000 {
+		t.Errorf("expected 5000 bytes, got %d", progress.BytesDownloaded)
+	}
+}
+
+func TestGetDownloadProgress_handler_notFound(t *testing.T) {
+	t.Parallel()
+	mock := &mockISOService{
+		getDownloadProgress: func(ctx context.Context, id string) (*service.DownloadProgress, error) {
+			return nil, service.ErrDownloadNotFound
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddISORoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/storage/isos/download/nonexistent", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected status %d, got %d", http.StatusNotFound, rec.Code)
 	}
 }

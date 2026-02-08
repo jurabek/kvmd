@@ -960,9 +960,9 @@ func TestConsole_vncNotAvailable(t *testing.T) {
 	mock := newHandlerMock()
 	mock.getVM = func(ctx context.Context, id string) (*service.VMDetail, error) {
 		return &service.VMDetail{
-			Name:  "test-vm",
-			UUID:  "01020304-0506-0708-090a-0b0c0d0e0f10",
-			State: service.VMStateRunning,
+			Name:    "test-vm",
+			UUID:    "01020304-0506-0708-090a-0b0c0d0e0f10",
+			State:   service.VMStateRunning,
 			VNCPort: -1,
 		}, nil
 	}
@@ -989,9 +989,9 @@ func TestConsole_success(t *testing.T) {
 	mock := newHandlerMock()
 	mock.getVM = func(ctx context.Context, id string) (*service.VMDetail, error) {
 		return &service.VMDetail{
-			Name:  "test-vm",
-			UUID:  "01020304-0506-0708-090a-0b0c0d0e0f10",
-			State: service.VMStateRunning,
+			Name:    "test-vm",
+			UUID:    "01020304-0506-0708-090a-0b0c0d0e0f10",
+			State:   service.VMStateRunning,
 			VNCPort: 5900,
 		}, nil
 	}

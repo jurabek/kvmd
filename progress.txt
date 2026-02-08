@@ -369,3 +369,20 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - pciFS interface pattern mirrors isoFS for filesystem abstraction
   - When adding new route groups to an existing handler (AddHostRoute), update all tests using that function
 ---
+
+## 2026-02-08 - US-023
+- Created internal/proxy/websockify.go with ProxyWebSocketToTCP function
+- Implements WebSocket-to-TCP proxy for VNC console access using gorilla/websocket
+- Added GET /api/vms/{id}/console endpoint to vm handler
+- Console endpoint upgrades to WebSocket and proxies to 127.0.0.1:{vnc_port}
+- Returns 404 if VM not found, 503 if VNC not available (VNCPort <= 0)
+- Tests for websockify proxy (success, close, unreachable target)
+- Tests for console endpoint (not found, vnc unavailable, success, internal error)
+- Files changed: internal/proxy/websockify.go, internal/proxy/websockify_test.go, internal/handler/vm.go, internal/handler/vm_test.go
+- **Learnings for future iterations:**
+  - gorilla/websocket upgrader with CheckOrigin allows all origins for local dev
+  - ProxyWebSocketToTCP returns error after WebSocket upgrade completes; not all errors propagated to client
+  - WebSocket upgrade happens before TCP dial to backend, so client sees 101 Switching Protocols even if backend fails
+  - ReadMessage returns 3 values (messageType, data, error) in gorilla/websocket
+  - Connection close from unreachable backend returns "close 1006 (abnormal closure): unexpected EOF"
+---

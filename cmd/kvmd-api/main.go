@@ -34,7 +34,7 @@ func main() {
 	hostSvc := service.NewHostService(lvClient.Libvirt())
 	vmSvc := service.NewVMServiceWithEvents(lvClient.Libvirt(), hub)
 	storageSvc := service.NewStorageService(lvClient.Libvirt())
-	isoSvc := service.NewISOService("/var/lib/kvmd/isos")
+	isoSvc := service.NewISOServiceWithEvents("/var/lib/kvmd/isos", hub)
 	networkSvc := service.NewNetworkService(lvClient.Libvirt())
 	pciSvc := service.NewPCIService("/sys/kernel/iommu_groups", "/sys/bus/pci/devices")
 
