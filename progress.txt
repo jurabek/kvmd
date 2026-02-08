@@ -493,3 +493,23 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - API routes registered first, SPA routes registered last for fallback behavior
   - Dockerfile multi-stage: web-builder (node) -> go-builder (copies dist) -> base (runtime)
 ---
+
+## 2026-02-08 13:41:15 - US-031
+- Implemented frontend app shell with sidebar navigation
+- Installed react-router-dom for client-side routing
+- Created Sidebar component with navigation links (Dashboard, Virtual Machines, Storage, Networks, Settings)
+- Created Layout component with fixed sidebar (w-64, bg-slate-900) and main content area (ml-64)
+- Created page components: Dashboard, VirtualMachines, Storage, Networks, Settings
+- Implemented SPA routing with Go 1.22+ ServeMux patterns (GET /{path})
+- Updated static handler to serve index.html for SPA routes (fallback for non-file paths)
+- Active route highlighting with blue background (bg-blue-600)
+- Connection status indicator in sidebar footer
+- Files changed: cmd/kvmd-api/main.go, internal/handler/static.go, internal/static/static.go, web/package.json, web/src/
+- **Learnings for future iterations:**
+  - Go 1.22+ ServeMux pattern `"GET /{path}"` matches any single-segment path
+  - SPA routing requires serving index.html for non-file paths (no extension check)
+  - Use spaHandler wrapper to filter out /api/ routes from static file serving
+  - serveIndexHTML helper directly opens and serves index.html for SPA fallback
+  - Active route in Sidebar uses both isActive() and navLinkActive for proper highlighting
+  - Type imports: `import type { NavItem }` required with verbatimModuleSyntax TS option
+---
