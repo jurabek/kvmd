@@ -26,6 +26,9 @@ type mockVMLibvirt struct {
 	volCreate           func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 	volLookupByPath     func(string) (golibvirt.StorageVol, error)
 	volDelete           func(golibvirt.StorageVol, golibvirt.StorageVolDeleteFlags) error
+	listAllSnapshots    func(golibvirt.Domain, int32, uint32) ([]golibvirt.DomainSnapshot, int32, error)
+	snapshotGetXML      func(golibvirt.DomainSnapshot, uint32) (string, error)
+	snapshotCreateXML   func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {
@@ -136,6 +139,27 @@ func (m *mockVMLibvirt) StorageVolDelete(vol golibvirt.StorageVol, flags golibvi
 		return m.volDelete(vol, flags)
 	}
 	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainListAllSnapshots(dom golibvirt.Domain, needResults int32, flags uint32) ([]golibvirt.DomainSnapshot, int32, error) {
+	if m.listAllSnapshots != nil {
+		return m.listAllSnapshots(dom, needResults, flags)
+	}
+	return nil, 0, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainSnapshotGetXMLDesc(snap golibvirt.DomainSnapshot, flags uint32) (string, error) {
+	if m.snapshotGetXML != nil {
+		return m.snapshotGetXML(snap, flags)
+	}
+	return "", errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainSnapshotCreateXML(dom golibvirt.Domain, xmlDesc string, flags uint32) (golibvirt.DomainSnapshot, error) {
+	if m.snapshotCreateXML != nil {
+		return m.snapshotCreateXML(dom, xmlDesc, flags)
+	}
+	return golibvirt.DomainSnapshot{}, errors.New("not implemented")
 }
 
 func testUUID() golibvirt.UUID {
@@ -1333,5 +1357,142 @@ func TestDeleteVM_volLookupNotFound_skips(t *testing.T) {
 	err := svc.DeleteVM(context.Background(), testVMID, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+const testSnapshotXML = `<domainsnapshot>
+  <name>snap1</name>
+  <description>test snapshot</description>
+  <state>shutoff</state>
+  <creationTime>1700000000</creationTime>
+</domainsnapshot>`
+
+func newSnapshotMock() *mockVMLibvirt {
+	mock := newVMDefaultMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{Name: "test-vm", UUID: testUUID(), ID: 1}, nil
+	}
+	mock.listAllSnapshots = func(dom golibvirt.Domain, n int32, flags uint32) ([]golibvirt.DomainSnapshot, int32, error) {
+		return []golibvirt.DomainSnapshot{{Name: "snap1", Dom: dom}}, 1, nil
+	}
+	mock.snapshotGetXML = func(snap golibvirt.DomainSnapshot, flags uint32) (string, error) {
+		return testSnapshotXML, nil
+	}
+	mock.snapshotCreateXML = func(dom golibvirt.Domain, xmlDesc string, flags uint32) (golibvirt.DomainSnapshot, error) {
+		return golibvirt.DomainSnapshot{Name: "snap1", Dom: dom}, nil
+	}
+	return mock
+}
+
+func TestListSnapshots_success(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	svc := NewVMService(mock)
+
+	snaps, err := svc.ListSnapshots(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(snaps) != 1 {
+		t.Fatalf("expected 1 snapshot, got %d", len(snaps))
+	}
+	if snaps[0].Name != "snap1" {
+		t.Errorf("expected name snap1, got %q", snaps[0].Name)
+	}
+	if snaps[0].State != "shutoff" {
+		t.Errorf("expected state shutoff, got %q", snaps[0].State)
+	}
+	if snaps[0].CreatedAt != 1700000000 {
+		t.Errorf("expected createdAt 1700000000, got %d", snaps[0].CreatedAt)
+	}
+}
+
+func TestListSnapshots_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.ListSnapshots(context.Background(), testVMID)
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestListSnapshots_invalidUUID(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	svc := NewVMService(mock)
+
+	_, err := svc.ListSnapshots(context.Background(), "not-a-uuid")
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestListSnapshots_empty(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.listAllSnapshots = func(dom golibvirt.Domain, n int32, flags uint32) ([]golibvirt.DomainSnapshot, int32, error) {
+		return []golibvirt.DomainSnapshot{}, 0, nil
+	}
+	svc := NewVMService(mock)
+
+	snaps, err := svc.ListSnapshots(context.Background(), testVMID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(snaps) != 0 {
+		t.Errorf("expected 0 snapshots, got %d", len(snaps))
+	}
+}
+
+func TestCreateSnapshot_success(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	svc := NewVMService(mock)
+
+	snap, err := svc.CreateSnapshot(context.Background(), testVMID, CreateSnapshotRequest{
+		Name:        "snap1",
+		Description: "test snapshot",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if snap.Name != "snap1" {
+		t.Errorf("expected name snap1, got %q", snap.Name)
+	}
+	if snap.State != "shutoff" {
+		t.Errorf("expected state shutoff, got %q", snap.State)
+	}
+}
+
+func TestCreateSnapshot_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.CreateSnapshot(context.Background(), testVMID, CreateSnapshotRequest{Name: "snap1"})
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestCreateSnapshot_libvirtError(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.snapshotCreateXML = func(dom golibvirt.Domain, xmlDesc string, flags uint32) (golibvirt.DomainSnapshot, error) {
+		return golibvirt.DomainSnapshot{}, errors.New("snapshot failed")
+	}
+	svc := NewVMService(mock)
+
+	_, err := svc.CreateSnapshot(context.Background(), testVMID, CreateSnapshotRequest{Name: "snap1"})
+	if err == nil {
+		t.Fatal("expected error")
 	}
 }

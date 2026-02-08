@@ -106,6 +106,9 @@ type vmDomainProvider interface {
 	StorageVolCreateXML(Pool golibvirt.StoragePool, XML string, Flags golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 	StorageVolLookupByPath(Path string) (golibvirt.StorageVol, error)
 	StorageVolDelete(Vol golibvirt.StorageVol, Flags golibvirt.StorageVolDeleteFlags) error
+	DomainListAllSnapshots(Dom golibvirt.Domain, NeedResults int32, Flags uint32) ([]golibvirt.DomainSnapshot, int32, error)
+	DomainSnapshotGetXMLDesc(Snap golibvirt.DomainSnapshot, Flags uint32) (string, error)
+	DomainSnapshotCreateXML(Dom golibvirt.Domain, XMLDesc string, Flags uint32) (golibvirt.DomainSnapshot, error)
 }
 
 type VMService struct {
@@ -579,6 +582,108 @@ func uuidToString(uuid golibvirt.UUID) string {
 		uint16(uuid[8])<<8|uint16(uuid[9]),
 		uint64(uuid[10])<<40|uint64(uuid[11])<<32|uint64(uuid[12])<<24|uint64(uuid[13])<<16|uint64(uuid[14])<<8|uint64(uuid[15]),
 	)
+}
+
+type Snapshot struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	State       string `json:"state"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+type CreateSnapshotRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func (s *VMService) ListSnapshots(ctx context.Context, id string) ([]Snapshot, error) {
+	uuid, err := parseUUID(id)
+	if err != nil {
+		return nil, ErrVMNotFound
+	}
+
+	dom, err := s.lv.DomainLookupByUUID(uuid)
+	if err != nil {
+		return nil, ErrVMNotFound
+	}
+
+	snaps, _, err := s.lv.DomainListAllSnapshots(dom, -1, 0)
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots: %w", err)
+	}
+
+	result := make([]Snapshot, 0, len(snaps))
+	for _, snap := range snaps {
+		xmlDesc, err := s.lv.DomainSnapshotGetXMLDesc(snap, 0)
+		if err != nil {
+			return nil, fmt.Errorf("get snapshot xml %s: %w", snap.Name, err)
+		}
+		parsed := parseSnapshotXML(xmlDesc)
+		result = append(result, Snapshot{
+			Name:        snap.Name,
+			Description: parsed.description,
+			State:       parsed.state,
+			CreatedAt:   parsed.createdAt,
+		})
+	}
+	return result, nil
+}
+
+func (s *VMService) CreateSnapshot(ctx context.Context, id string, req CreateSnapshotRequest) (*Snapshot, error) {
+	uuid, err := parseUUID(id)
+	if err != nil {
+		return nil, ErrVMNotFound
+	}
+
+	dom, err := s.lv.DomainLookupByUUID(uuid)
+	if err != nil {
+		return nil, ErrVMNotFound
+	}
+
+	snapXML := fmt.Sprintf(`<domainsnapshot><name>%s</name><description>%s</description></domainsnapshot>`,
+		req.Name, req.Description)
+
+	snap, err := s.lv.DomainSnapshotCreateXML(dom, snapXML, 0)
+	if err != nil {
+		return nil, fmt.Errorf("create snapshot: %w", err)
+	}
+
+	xmlDesc, err := s.lv.DomainSnapshotGetXMLDesc(snap, 0)
+	if err != nil {
+		return nil, fmt.Errorf("get snapshot xml: %w", err)
+	}
+	parsed := parseSnapshotXML(xmlDesc)
+
+	return &Snapshot{
+		Name:        snap.Name,
+		Description: parsed.description,
+		State:       parsed.state,
+		CreatedAt:   parsed.createdAt,
+	}, nil
+}
+
+type snapshotParsed struct {
+	description string
+	state       string
+	createdAt   int64
+}
+
+type snapshotXML struct {
+	Description  string `xml:"description"`
+	State        string `xml:"state"`
+	CreationTime int64  `xml:"creationTime"`
+}
+
+func parseSnapshotXML(xmlDesc string) snapshotParsed {
+	var s snapshotXML
+	if err := xml.Unmarshal([]byte(xmlDesc), &s); err != nil {
+		return snapshotParsed{}
+	}
+	return snapshotParsed{
+		description: s.Description,
+		state:       s.State,
+		createdAt:   s.CreationTime,
+	}
 }
 
 type domainXML struct {

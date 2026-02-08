@@ -21,6 +21,8 @@ type vmService interface {
 	PauseVM(ctx context.Context, id string) error
 	ResumeVM(ctx context.Context, id string) error
 	DeleteVM(ctx context.Context, id string, deleteDisks bool) error
+	ListSnapshots(ctx context.Context, id string) ([]service.Snapshot, error)
+	CreateSnapshot(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error)
 }
 
 type VMHandler struct {
@@ -39,6 +41,8 @@ func AddVMRoute(mux *http.ServeMux, svc vmService) {
 	mux.HandleFunc("POST /api/vms/{id}/pause", h.pauseVM)
 	mux.HandleFunc("POST /api/vms/{id}/resume", h.resumeVM)
 	mux.HandleFunc("DELETE /api/vms/{id}", h.deleteVM)
+	mux.HandleFunc("GET /api/vms/{id}/snapshots", h.listSnapshots)
+	mux.HandleFunc("POST /api/vms/{id}/snapshots", h.createSnapshot)
 }
 
 func (h *VMHandler) listVMs(w http.ResponseWriter, r *http.Request) {
@@ -184,5 +188,53 @@ func (h *VMHandler) deleteVM(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
 		slog.Error("encode response failed", slog.String("error", err.Error()))
+	}
+}
+
+func (h *VMHandler) listSnapshots(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	snaps, err := h.svc.ListSnapshots(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		slog.Error("list snapshots failed", slog.String("error", err.Error()), slog.String("id", id))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(snaps); err != nil {
+		slog.Error("encode snapshots failed", slog.String("error", err.Error()))
+	}
+}
+
+func (h *VMHandler) createSnapshot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var req service.CreateSnapshotRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+
+	snap, err := h.svc.CreateSnapshot(r.Context(), id, req)
+	if err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		slog.Error("create snapshot failed", slog.String("error", err.Error()), slog.String("id", id))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(snap); err != nil {
+		slog.Error("encode snapshot failed", slog.String("error", err.Error()))
 	}
 }

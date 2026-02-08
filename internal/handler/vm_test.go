@@ -14,16 +14,18 @@ import (
 )
 
 type mockVMService struct {
-	listVMs     func(ctx context.Context) ([]service.VMSummary, error)
-	getVM       func(ctx context.Context, id string) (*service.VMDetail, error)
-	createVM    func(ctx context.Context, req service.CreateVMRequest) (*service.VMDetail, error)
-	startVM     func(ctx context.Context, id string) error
-	stopVM      func(ctx context.Context, id string) error
-	forceStopVM func(ctx context.Context, id string) error
-	rebootVM    func(ctx context.Context, id string) error
-	pauseVM     func(ctx context.Context, id string) error
-	resumeVM    func(ctx context.Context, id string) error
-	deleteVM    func(ctx context.Context, id string, deleteDisks bool) error
+	listVMs        func(ctx context.Context) ([]service.VMSummary, error)
+	getVM          func(ctx context.Context, id string) (*service.VMDetail, error)
+	createVM       func(ctx context.Context, req service.CreateVMRequest) (*service.VMDetail, error)
+	startVM        func(ctx context.Context, id string) error
+	stopVM         func(ctx context.Context, id string) error
+	forceStopVM    func(ctx context.Context, id string) error
+	rebootVM       func(ctx context.Context, id string) error
+	pauseVM        func(ctx context.Context, id string) error
+	resumeVM       func(ctx context.Context, id string) error
+	deleteVM       func(ctx context.Context, id string, deleteDisks bool) error
+	listSnapshots  func(ctx context.Context, id string) ([]service.Snapshot, error)
+	createSnapshot func(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error)
 }
 
 func (m *mockVMService) ListVMs(ctx context.Context) ([]service.VMSummary, error) {
@@ -91,6 +93,20 @@ func (m *mockVMService) DeleteVM(ctx context.Context, id string, deleteDisks boo
 		return m.deleteVM(ctx, id, deleteDisks)
 	}
 	return errors.New("not implemented")
+}
+
+func (m *mockVMService) ListSnapshots(ctx context.Context, id string) ([]service.Snapshot, error) {
+	if m.listSnapshots != nil {
+		return m.listSnapshots(ctx, id)
+	}
+	return nil, errors.New("not implemented")
+}
+
+func (m *mockVMService) CreateSnapshot(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error) {
+	if m.createSnapshot != nil {
+		return m.createSnapshot(ctx, id, req)
+	}
+	return nil, errors.New("not implemented")
 }
 
 func newHandlerMock() *mockVMService {
@@ -654,6 +670,122 @@ func TestDeleteVM_handler_internalError(t *testing.T) {
 			return errors.New("libvirt error")
 		}
 	}, http.StatusInternalServerError)
+}
+
+func TestListSnapshots_success(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.listSnapshots = func(ctx context.Context, id string) ([]service.Snapshot, error) {
+		return []service.Snapshot{
+			{Name: "snap1", State: "shutoff", CreatedAt: 1700000000},
+		}, nil
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/vms/some-uuid/snapshots", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	var snaps []service.Snapshot
+	if err := json.NewDecoder(rec.Body).Decode(&snaps); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if len(snaps) != 1 {
+		t.Fatalf("expected 1 snapshot, got %d", len(snaps))
+	}
+	if snaps[0].Name != "snap1" {
+		t.Errorf("expected name snap1, got %q", snaps[0].Name)
+	}
+}
+
+func TestListSnapshots_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.listSnapshots = func(ctx context.Context, id string) ([]service.Snapshot, error) {
+		return nil, service.ErrVMNotFound
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/vms/some-uuid/snapshots", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestCreateSnapshot_success(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.createSnapshot = func(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error) {
+		return &service.Snapshot{Name: req.Name, State: "shutoff"}, nil
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	body := strings.NewReader(`{"name":"snap1","description":"test"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/snapshots", body)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d", http.StatusCreated, rec.Code)
+	}
+
+	var snap service.Snapshot
+	if err := json.NewDecoder(rec.Body).Decode(&snap); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if snap.Name != "snap1" {
+		t.Errorf("expected name snap1, got %q", snap.Name)
+	}
+}
+
+func TestCreateSnapshot_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.createSnapshot = func(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error) {
+		return nil, service.ErrVMNotFound
+	}
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	body := strings.NewReader(`{"name":"snap1"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/snapshots", body)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestCreateSnapshot_invalidBody(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	body := strings.NewReader(`not json`)
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/snapshots", body)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
 }
 
 func TestDeleteVM_handler_responseBody(t *testing.T) {
