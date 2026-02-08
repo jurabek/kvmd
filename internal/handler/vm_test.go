@@ -26,6 +26,8 @@ type mockVMService struct {
 	deleteVM       func(ctx context.Context, id string, deleteDisks bool) error
 	listSnapshots  func(ctx context.Context, id string) ([]service.Snapshot, error)
 	createSnapshot func(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error)
+	revertSnapshot func(ctx context.Context, id string, name string) error
+	deleteSnapshot func(ctx context.Context, id string, name string) error
 }
 
 func (m *mockVMService) ListVMs(ctx context.Context) ([]service.VMSummary, error) {
@@ -107,6 +109,20 @@ func (m *mockVMService) CreateSnapshot(ctx context.Context, id string, req servi
 		return m.createSnapshot(ctx, id, req)
 	}
 	return nil, errors.New("not implemented")
+}
+
+func (m *mockVMService) RevertSnapshot(ctx context.Context, id string, name string) error {
+	if m.revertSnapshot != nil {
+		return m.revertSnapshot(ctx, id, name)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMService) DeleteSnapshot(ctx context.Context, id string, name string) error {
+	if m.deleteSnapshot != nil {
+		return m.deleteSnapshot(ctx, id, name)
+	}
+	return errors.New("not implemented")
 }
 
 func newHandlerMock() *mockVMService {
@@ -815,5 +831,107 @@ func TestDeleteVM_handler_responseBody(t *testing.T) {
 	}
 	if resp["status"] != "ok" {
 		t.Errorf("expected status ok, got %q", resp["status"])
+	}
+}
+
+func TestRevertSnapshot_success(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.revertSnapshot = func(ctx context.Context, id string, name string) error { return nil }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/snapshots/snap1/revert", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+}
+
+func TestRevertSnapshot_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.revertSnapshot = func(ctx context.Context, id string, name string) error { return service.ErrVMNotFound }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/snapshots/snap1/revert", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestRevertSnapshot_snapshotNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.revertSnapshot = func(ctx context.Context, id string, name string) error { return service.ErrSnapshotNotFound }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/vms/some-uuid/snapshots/snap1/revert", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestDeleteSnapshot_success(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.deleteSnapshot = func(ctx context.Context, id string, name string) error { return nil }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/vms/some-uuid/snapshots/snap1", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+}
+
+func TestDeleteSnapshot_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.deleteSnapshot = func(ctx context.Context, id string, name string) error { return service.ErrVMNotFound }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/vms/some-uuid/snapshots/snap1", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestDeleteSnapshot_snapshotNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newHandlerMock()
+	mock.deleteSnapshot = func(ctx context.Context, id string, name string) error { return service.ErrSnapshotNotFound }
+
+	mux := http.NewServeMux()
+	AddVMRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/vms/some-uuid/snapshots/snap1", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
 	}
 }

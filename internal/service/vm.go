@@ -109,6 +109,9 @@ type vmDomainProvider interface {
 	DomainListAllSnapshots(Dom golibvirt.Domain, NeedResults int32, Flags uint32) ([]golibvirt.DomainSnapshot, int32, error)
 	DomainSnapshotGetXMLDesc(Snap golibvirt.DomainSnapshot, Flags uint32) (string, error)
 	DomainSnapshotCreateXML(Dom golibvirt.Domain, XMLDesc string, Flags uint32) (golibvirt.DomainSnapshot, error)
+	DomainSnapshotLookupByName(Dom golibvirt.Domain, Name string, Flags uint32) (golibvirt.DomainSnapshot, error)
+	DomainRevertToSnapshot(Snap golibvirt.DomainSnapshot, Flags uint32) error
+	DomainSnapshotDelete(Snap golibvirt.DomainSnapshot, Flags golibvirt.DomainSnapshotDeleteFlags) error
 }
 
 type VMService struct {
@@ -152,6 +155,7 @@ func (s *VMService) ListVMs(ctx context.Context) ([]VMSummary, error) {
 
 var (
 	ErrVMNotFound        = errors.New("vm not found")
+	ErrSnapshotNotFound  = errors.New("snapshot not found")
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrInvalidTransition = errors.New("invalid state transition")
 )
@@ -672,6 +676,50 @@ type snapshotXML struct {
 	Description  string `xml:"description"`
 	State        string `xml:"state"`
 	CreationTime int64  `xml:"creationTime"`
+}
+
+func (s *VMService) RevertSnapshot(ctx context.Context, id string, name string) error {
+	uuid, err := parseUUID(id)
+	if err != nil {
+		return ErrVMNotFound
+	}
+
+	dom, err := s.lv.DomainLookupByUUID(uuid)
+	if err != nil {
+		return ErrVMNotFound
+	}
+
+	snap, err := s.lv.DomainSnapshotLookupByName(dom, name, 0)
+	if err != nil {
+		return ErrSnapshotNotFound
+	}
+
+	if err := s.lv.DomainRevertToSnapshot(snap, 0); err != nil {
+		return fmt.Errorf("revert to snapshot: %w", err)
+	}
+	return nil
+}
+
+func (s *VMService) DeleteSnapshot(ctx context.Context, id string, name string) error {
+	uuid, err := parseUUID(id)
+	if err != nil {
+		return ErrVMNotFound
+	}
+
+	dom, err := s.lv.DomainLookupByUUID(uuid)
+	if err != nil {
+		return ErrVMNotFound
+	}
+
+	snap, err := s.lv.DomainSnapshotLookupByName(dom, name, 0)
+	if err != nil {
+		return ErrSnapshotNotFound
+	}
+
+	if err := s.lv.DomainSnapshotDelete(snap, 0); err != nil {
+		return fmt.Errorf("delete snapshot: %w", err)
+	}
+	return nil
 }
 
 func parseSnapshotXML(xmlDesc string) snapshotParsed {

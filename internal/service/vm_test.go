@@ -26,9 +26,12 @@ type mockVMLibvirt struct {
 	volCreate           func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
 	volLookupByPath     func(string) (golibvirt.StorageVol, error)
 	volDelete           func(golibvirt.StorageVol, golibvirt.StorageVolDeleteFlags) error
-	listAllSnapshots    func(golibvirt.Domain, int32, uint32) ([]golibvirt.DomainSnapshot, int32, error)
-	snapshotGetXML      func(golibvirt.DomainSnapshot, uint32) (string, error)
-	snapshotCreateXML   func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
+	listAllSnapshots      func(golibvirt.Domain, int32, uint32) ([]golibvirt.DomainSnapshot, int32, error)
+	snapshotGetXML        func(golibvirt.DomainSnapshot, uint32) (string, error)
+	snapshotCreateXML     func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
+	snapshotLookupByName  func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
+	revertToSnapshot      func(golibvirt.DomainSnapshot, uint32) error
+	snapshotDelete        func(golibvirt.DomainSnapshot, golibvirt.DomainSnapshotDeleteFlags) error
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {
@@ -160,6 +163,27 @@ func (m *mockVMLibvirt) DomainSnapshotCreateXML(dom golibvirt.Domain, xmlDesc st
 		return m.snapshotCreateXML(dom, xmlDesc, flags)
 	}
 	return golibvirt.DomainSnapshot{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainSnapshotLookupByName(dom golibvirt.Domain, name string, flags uint32) (golibvirt.DomainSnapshot, error) {
+	if m.snapshotLookupByName != nil {
+		return m.snapshotLookupByName(dom, name, flags)
+	}
+	return golibvirt.DomainSnapshot{}, errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainRevertToSnapshot(snap golibvirt.DomainSnapshot, flags uint32) error {
+	if m.revertToSnapshot != nil {
+		return m.revertToSnapshot(snap, flags)
+	}
+	return errors.New("not implemented")
+}
+
+func (m *mockVMLibvirt) DomainSnapshotDelete(snap golibvirt.DomainSnapshot, flags golibvirt.DomainSnapshotDeleteFlags) error {
+	if m.snapshotDelete != nil {
+		return m.snapshotDelete(snap, flags)
+	}
+	return errors.New("not implemented")
 }
 
 func testUUID() golibvirt.UUID {
@@ -1381,6 +1405,15 @@ func newSnapshotMock() *mockVMLibvirt {
 	mock.snapshotCreateXML = func(dom golibvirt.Domain, xmlDesc string, flags uint32) (golibvirt.DomainSnapshot, error) {
 		return golibvirt.DomainSnapshot{Name: "snap1", Dom: dom}, nil
 	}
+	mock.snapshotLookupByName = func(dom golibvirt.Domain, name string, flags uint32) (golibvirt.DomainSnapshot, error) {
+		return golibvirt.DomainSnapshot{Name: name, Dom: dom}, nil
+	}
+	mock.revertToSnapshot = func(snap golibvirt.DomainSnapshot, flags uint32) error {
+		return nil
+	}
+	mock.snapshotDelete = func(snap golibvirt.DomainSnapshot, flags golibvirt.DomainSnapshotDeleteFlags) error {
+		return nil
+	}
 	return mock
 }
 
@@ -1494,5 +1527,83 @@ func TestCreateSnapshot_libvirtError(t *testing.T) {
 	_, err := svc.CreateSnapshot(context.Background(), testVMID, CreateSnapshotRequest{Name: "snap1"})
 	if err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestRevertSnapshot_success(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	svc := NewVMService(mock)
+
+	err := svc.RevertSnapshot(context.Background(), testVMID, "snap1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRevertSnapshot_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.RevertSnapshot(context.Background(), testVMID, "snap1")
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestRevertSnapshot_snapshotNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.snapshotLookupByName = func(dom golibvirt.Domain, name string, flags uint32) (golibvirt.DomainSnapshot, error) {
+		return golibvirt.DomainSnapshot{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.RevertSnapshot(context.Background(), testVMID, "snap1")
+	if !errors.Is(err, ErrSnapshotNotFound) {
+		t.Errorf("expected ErrSnapshotNotFound, got %v", err)
+	}
+}
+
+func TestDeleteSnapshot_success(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	svc := NewVMService(mock)
+
+	err := svc.DeleteSnapshot(context.Background(), testVMID, "snap1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestDeleteSnapshot_vmNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.domainLookup = func(uuid golibvirt.UUID) (golibvirt.Domain, error) {
+		return golibvirt.Domain{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteSnapshot(context.Background(), testVMID, "snap1")
+	if !errors.Is(err, ErrVMNotFound) {
+		t.Errorf("expected ErrVMNotFound, got %v", err)
+	}
+}
+
+func TestDeleteSnapshot_snapshotNotFound(t *testing.T) {
+	t.Parallel()
+	mock := newSnapshotMock()
+	mock.snapshotLookupByName = func(dom golibvirt.Domain, name string, flags uint32) (golibvirt.DomainSnapshot, error) {
+		return golibvirt.DomainSnapshot{}, errors.New("not found")
+	}
+	svc := NewVMService(mock)
+
+	err := svc.DeleteSnapshot(context.Background(), testVMID, "snap1")
+	if !errors.Is(err, ErrSnapshotNotFound) {
+		t.Errorf("expected ErrSnapshotNotFound, got %v", err)
 	}
 }

@@ -23,6 +23,8 @@ type vmService interface {
 	DeleteVM(ctx context.Context, id string, deleteDisks bool) error
 	ListSnapshots(ctx context.Context, id string) ([]service.Snapshot, error)
 	CreateSnapshot(ctx context.Context, id string, req service.CreateSnapshotRequest) (*service.Snapshot, error)
+	RevertSnapshot(ctx context.Context, id string, name string) error
+	DeleteSnapshot(ctx context.Context, id string, name string) error
 }
 
 type VMHandler struct {
@@ -43,6 +45,8 @@ func AddVMRoute(mux *http.ServeMux, svc vmService) {
 	mux.HandleFunc("DELETE /api/vms/{id}", h.deleteVM)
 	mux.HandleFunc("GET /api/vms/{id}/snapshots", h.listSnapshots)
 	mux.HandleFunc("POST /api/vms/{id}/snapshots", h.createSnapshot)
+	mux.HandleFunc("POST /api/vms/{id}/snapshots/{name}/revert", h.revertSnapshot)
+	mux.HandleFunc("DELETE /api/vms/{id}/snapshots/{name}", h.deleteSnapshot)
 }
 
 func (h *VMHandler) listVMs(w http.ResponseWriter, r *http.Request) {
@@ -236,5 +240,55 @@ func (h *VMHandler) createSnapshot(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 	if err := json.NewEncoder(w).Encode(snap); err != nil {
 		slog.Error("encode snapshot failed", slog.String("error", err.Error()))
+	}
+}
+
+func (h *VMHandler) revertSnapshot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	name := r.PathValue("name")
+
+	if err := h.svc.RevertSnapshot(r.Context(), id, name); err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, service.ErrSnapshotNotFound) {
+			http.Error(w, `{"error":"snapshot not found"}`, http.StatusNotFound)
+			return
+		}
+		slog.Error("revert snapshot failed", slog.String("error", err.Error()), slog.String("id", id), slog.String("name", name))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+		slog.Error("encode response failed", slog.String("error", err.Error()))
+	}
+}
+
+func (h *VMHandler) deleteSnapshot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	name := r.PathValue("name")
+
+	if err := h.svc.DeleteSnapshot(r.Context(), id, name); err != nil {
+		if errors.Is(err, service.ErrVMNotFound) {
+			http.Error(w, `{"error":"vm not found"}`, http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, service.ErrSnapshotNotFound) {
+			http.Error(w, `{"error":"snapshot not found"}`, http.StatusNotFound)
+			return
+		}
+		slog.Error("delete snapshot failed", slog.String("error", err.Error()), slog.String("id", id), slog.String("name", name))
+		http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+		slog.Error("encode response failed", slog.String("error", err.Error()))
 	}
 }
