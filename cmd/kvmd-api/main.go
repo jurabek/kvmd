@@ -8,9 +8,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/jurabek/kvmd/internal/eventbus"
 	"github.com/jurabek/kvmd/internal/handler"
 	"github.com/jurabek/kvmd/internal/libvirt"
 	"github.com/jurabek/kvmd/internal/service"
+	"github.com/jurabek/kvmd/internal/uid"
 )
 
 func main() {
@@ -26,8 +28,11 @@ func main() {
 	}
 	defer lvClient.Close()
 
+	hub := eventbus.NewHub()
+	go hub.Run()
+
 	hostSvc := service.NewHostService(lvClient.Libvirt())
-	vmSvc := service.NewVMService(lvClient.Libvirt())
+	vmSvc := service.NewVMServiceWithEvents(lvClient.Libvirt(), hub)
 	storageSvc := service.NewStorageService(lvClient.Libvirt())
 	isoSvc := service.NewISOService("/var/lib/kvmd/isos")
 	networkSvc := service.NewNetworkService(lvClient.Libvirt())
@@ -40,6 +45,9 @@ func main() {
 	handler.AddStorageRoute(mux, storageSvc)
 	handler.AddISORoute(mux, isoSvc)
 	handler.AddNetworkRoute(mux, networkSvc)
+
+	wsHandler := handler.NewWebSocketHandler(hub, uid.Generator{})
+	mux.Handle("GET /api/ws", wsHandler)
 
 	addr := ":8080"
 	slog.Info("starting kvmd-api server", slog.String("addr", addr))

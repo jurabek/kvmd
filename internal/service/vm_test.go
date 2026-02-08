@@ -9,29 +9,29 @@ import (
 )
 
 type mockVMLibvirt struct {
-	listDomains         func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
-	domainInfo          func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
-	domainXML           func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
-	domainLookup        func(golibvirt.UUID) (golibvirt.Domain, error)
-	domainIfAddrs       func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
-	domainDefine        func(string) (golibvirt.Domain, error)
-	domainCreate        func(golibvirt.Domain) error
-	domainShutdown      func(golibvirt.Domain) error
-	domainDestroy       func(golibvirt.Domain) error
-	domainReboot        func(golibvirt.Domain, golibvirt.DomainRebootFlagValues) error
-	domainSuspend       func(golibvirt.Domain) error
-	domainResume        func(golibvirt.Domain) error
-	domainUndefineFlags func(golibvirt.Domain, golibvirt.DomainUndefineFlagsValues) error
-	poolLookup          func(string) (golibvirt.StoragePool, error)
-	volCreate           func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
-	volLookupByPath     func(string) (golibvirt.StorageVol, error)
-	volDelete           func(golibvirt.StorageVol, golibvirt.StorageVolDeleteFlags) error
-	listAllSnapshots      func(golibvirt.Domain, int32, uint32) ([]golibvirt.DomainSnapshot, int32, error)
-	snapshotGetXML        func(golibvirt.DomainSnapshot, uint32) (string, error)
-	snapshotCreateXML     func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
-	snapshotLookupByName  func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
-	revertToSnapshot      func(golibvirt.DomainSnapshot, uint32) error
-	snapshotDelete        func(golibvirt.DomainSnapshot, golibvirt.DomainSnapshotDeleteFlags) error
+	listDomains          func(int32, golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
+	domainInfo           func(golibvirt.Domain) (uint8, uint64, uint64, uint16, uint64, error)
+	domainXML            func(golibvirt.Domain, golibvirt.DomainXMLFlags) (string, error)
+	domainLookup         func(golibvirt.UUID) (golibvirt.Domain, error)
+	domainIfAddrs        func(golibvirt.Domain, uint32, uint32) ([]golibvirt.DomainInterface, error)
+	domainDefine         func(string) (golibvirt.Domain, error)
+	domainCreate         func(golibvirt.Domain) error
+	domainShutdown       func(golibvirt.Domain) error
+	domainDestroy        func(golibvirt.Domain) error
+	domainReboot         func(golibvirt.Domain, golibvirt.DomainRebootFlagValues) error
+	domainSuspend        func(golibvirt.Domain) error
+	domainResume         func(golibvirt.Domain) error
+	domainUndefineFlags  func(golibvirt.Domain, golibvirt.DomainUndefineFlagsValues) error
+	poolLookup           func(string) (golibvirt.StoragePool, error)
+	volCreate            func(golibvirt.StoragePool, string, golibvirt.StorageVolCreateFlags) (golibvirt.StorageVol, error)
+	volLookupByPath      func(string) (golibvirt.StorageVol, error)
+	volDelete            func(golibvirt.StorageVol, golibvirt.StorageVolDeleteFlags) error
+	listAllSnapshots     func(golibvirt.Domain, int32, uint32) ([]golibvirt.DomainSnapshot, int32, error)
+	snapshotGetXML       func(golibvirt.DomainSnapshot, uint32) (string, error)
+	snapshotCreateXML    func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
+	snapshotLookupByName func(golibvirt.Domain, string, uint32) (golibvirt.DomainSnapshot, error)
+	revertToSnapshot     func(golibvirt.DomainSnapshot, uint32) error
+	snapshotDelete       func(golibvirt.DomainSnapshot, golibvirt.DomainSnapshotDeleteFlags) error
 }
 
 func (m *mockVMLibvirt) ConnectListAllDomains(n int32, f golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error) {

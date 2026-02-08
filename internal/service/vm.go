@@ -114,12 +114,36 @@ type vmDomainProvider interface {
 	DomainSnapshotDelete(Snap golibvirt.DomainSnapshot, Flags golibvirt.DomainSnapshotDeleteFlags) error
 }
 
+type eventPublisher interface {
+	Publish(eventType string, data map[string]any)
+}
+
+// eventType represents the type of event
+type eventType string
+
+const (
+	eventVMStateChanged eventType = "vm.state_changed"
+	eventVMCreated      eventType = "vm.created"
+	eventVMDeleted      eventType = "vm.deleted"
+)
+
 type VMService struct {
-	lv vmDomainProvider
+	lv  vmDomainProvider
+	pub eventPublisher
 }
 
 func NewVMService(lv vmDomainProvider) *VMService {
 	return &VMService{lv: lv}
+}
+
+func NewVMServiceWithEvents(lv vmDomainProvider, pub eventPublisher) *VMService {
+	return &VMService{lv: lv, pub: pub}
+}
+
+func (s *VMService) publishEvent(eventType string, data map[string]any) {
+	if s.pub != nil {
+		s.pub.Publish(eventType, data)
+	}
 }
 
 func (s *VMService) ListVMs(ctx context.Context) ([]VMSummary, error) {
@@ -208,7 +232,17 @@ func (s *VMService) CreateVM(ctx context.Context, req CreateVMRequest) (*VMDetai
 		return nil, fmt.Errorf("define domain: %w", err)
 	}
 
-	return s.GetVM(ctx, uuidToString(dom.UUID))
+	vmDetail, err := s.GetVM(ctx, uuidToString(dom.UUID))
+	if err != nil {
+		return nil, err
+	}
+
+	s.publishEvent("vm.created", map[string]any{
+		"id":   vmDetail.UUID,
+		"name": vmDetail.Name,
+	})
+
+	return vmDetail, nil
 }
 
 func (s *VMService) GetVM(ctx context.Context, id string) (*VMDetail, error) {
@@ -291,9 +325,17 @@ func (s *VMService) StartVM(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: vm is paused, use resume instead", ErrInvalidTransition)
 	}
 
+	oldState := domainStateToVMState(state)
 	if err := s.lv.DomainCreate(dom); err != nil {
 		return fmt.Errorf("start domain: %w", err)
 	}
+
+	s.publishEvent("vm.state_changed", map[string]any{
+		"id":        id,
+		"old_state": oldState,
+		"new_state": VMStateRunning,
+	})
+
 	return nil
 }
 
@@ -310,6 +352,13 @@ func (s *VMService) StopVM(ctx context.Context, id string) error {
 	if err := s.lv.DomainShutdown(dom); err != nil {
 		return fmt.Errorf("shutdown domain: %w", err)
 	}
+
+	s.publishEvent("vm.state_changed", map[string]any{
+		"id":        id,
+		"old_state": VMStateRunning,
+		"new_state": VMStateShutoff,
+	})
+
 	return nil
 }
 
@@ -323,9 +372,17 @@ func (s *VMService) ForceStopVM(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: vm is not running or paused", ErrInvalidTransition)
 	}
 
+	oldState := domainStateToVMState(state)
 	if err := s.lv.DomainDestroy(dom); err != nil {
 		return fmt.Errorf("destroy domain: %w", err)
 	}
+
+	s.publishEvent("vm.state_changed", map[string]any{
+		"id":        id,
+		"old_state": oldState,
+		"new_state": VMStateShutoff,
+	})
+
 	return nil
 }
 
@@ -342,6 +399,13 @@ func (s *VMService) PauseVM(ctx context.Context, id string) error {
 	if err := s.lv.DomainSuspend(dom); err != nil {
 		return fmt.Errorf("suspend domain: %w", err)
 	}
+
+	s.publishEvent("vm.state_changed", map[string]any{
+		"id":        id,
+		"old_state": VMStateRunning,
+		"new_state": VMStatePaused,
+	})
+
 	return nil
 }
 
@@ -358,6 +422,13 @@ func (s *VMService) ResumeVM(ctx context.Context, id string) error {
 	if err := s.lv.DomainResume(dom); err != nil {
 		return fmt.Errorf("resume domain: %w", err)
 	}
+
+	s.publishEvent("vm.state_changed", map[string]any{
+		"id":        id,
+		"old_state": VMStatePaused,
+		"new_state": VMStateRunning,
+	})
+
 	return nil
 }
 
@@ -374,6 +445,7 @@ func (s *VMService) RebootVM(ctx context.Context, id string) error {
 	if err := s.lv.DomainReboot(dom, 0); err != nil {
 		return fmt.Errorf("reboot domain: %w", err)
 	}
+
 	return nil
 }
 
@@ -419,6 +491,10 @@ func (s *VMService) DeleteVM(ctx context.Context, id string, deleteDisks bool) e
 			}
 		}
 	}
+
+	s.publishEvent("vm.deleted", map[string]any{
+		"id": id,
+	})
 
 	return nil
 }
