@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"strings"
 
 	golibvirt "github.com/digitalocean/go-libvirt"
 )
@@ -12,7 +13,15 @@ import (
 var (
 	ErrNetworkNotFound = errors.New("network not found")
 	ErrNetworkExists   = errors.New("network already exists")
+	ErrNetworkInUse    = errors.New("network in use by VMs")
 )
+
+type DHCPLease struct {
+	Hostname string `json:"hostname,omitempty"`
+	MAC      string `json:"mac,omitempty"`
+	IP       string `json:"ip"`
+	Expiry   int64  `json:"expiry"`
+}
 
 type NetworkInfo struct {
 	Name      string `json:"name"`
@@ -48,8 +57,8 @@ func (r CreateNATNetworkRequest) Valid() map[string]string {
 }
 
 type CreateBridgeNetworkRequest struct {
-	Name      string `json:"name"`
-	Bridge    string `json:"bridge"`
+	Name   string `json:"name"`
+	Bridge string `json:"bridge"`
 }
 
 func (r CreateBridgeNetworkRequest) Valid() map[string]string {
@@ -65,11 +74,16 @@ func (r CreateBridgeNetworkRequest) Valid() map[string]string {
 
 type networkProvider interface {
 	ConnectListAllNetworks(needResults int32, flags golibvirt.ConnectListAllNetworksFlags) ([]golibvirt.Network, uint32, error)
+	ConnectListAllDomains(needResults int32, flags golibvirt.ConnectListAllDomainsFlags) ([]golibvirt.Domain, uint32, error)
+	DomainGetXMLDesc(dom golibvirt.Domain, flags golibvirt.DomainXMLFlags) (string, error)
 	NetworkGetXMLDesc(net golibvirt.Network, flags uint32) (string, error)
 	NetworkIsActive(net golibvirt.Network) (int32, error)
 	NetworkLookupByName(name string) (golibvirt.Network, error)
 	NetworkDefineXML(xml string) (golibvirt.Network, error)
 	NetworkCreate(net golibvirt.Network) error
+	NetworkDestroy(net golibvirt.Network) error
+	NetworkUndefine(net golibvirt.Network) error
+	NetworkGetDhcpLeases(net golibvirt.Network, mac golibvirt.OptString, needResults int32, flags uint32) ([]golibvirt.NetworkDhcpLease, uint32, error)
 }
 
 type NetworkService struct {
@@ -169,6 +183,77 @@ func (s *NetworkService) CreateBridgeNetwork(ctx context.Context, req CreateBrid
 		Type:   "bridge",
 		Active: true,
 	}, nil
+}
+
+func (s *NetworkService) DeleteNetwork(ctx context.Context, name string) error {
+	net, err := s.lv.NetworkLookupByName(name)
+	if err != nil {
+		return ErrNetworkNotFound
+	}
+
+	if err := s.checkNetworkInUse(name); err != nil {
+		return err
+	}
+
+	active, _ := s.lv.NetworkIsActive(net)
+	if active == 1 {
+		if err := s.lv.NetworkDestroy(net); err != nil {
+			return fmt.Errorf("destroy network: %w", err)
+		}
+	}
+
+	if err := s.lv.NetworkUndefine(net); err != nil {
+		return fmt.Errorf("undefine network: %w", err)
+	}
+
+	return nil
+}
+
+func (s *NetworkService) GetDHCPLeases(ctx context.Context, name string) ([]DHCPLease, error) {
+	net, err := s.lv.NetworkLookupByName(name)
+	if err != nil {
+		return nil, ErrNetworkNotFound
+	}
+
+	leases, _, err := s.lv.NetworkGetDhcpLeases(net, golibvirt.OptString{}, -1, 0)
+	if err != nil {
+		return nil, fmt.Errorf("get dhcp leases: %w", err)
+	}
+
+	result := make([]DHCPLease, 0, len(leases))
+	for _, l := range leases {
+		lease := DHCPLease{
+			IP:     l.Ipaddr,
+			Expiry: l.Expirytime,
+		}
+		if len(l.Mac) > 0 {
+			lease.MAC = l.Mac[0]
+		}
+		if len(l.Hostname) > 0 {
+			lease.Hostname = l.Hostname[0]
+		}
+		result = append(result, lease)
+	}
+	return result, nil
+}
+
+func (s *NetworkService) checkNetworkInUse(networkName string) error {
+	domains, _, err := s.lv.ConnectListAllDomains(-1, 0)
+	if err != nil {
+		return fmt.Errorf("list domains: %w", err)
+	}
+
+	for _, dom := range domains {
+		xmlDesc, err := s.lv.DomainGetXMLDesc(dom, 0)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(xmlDesc, `source network='`+networkName+`'`) ||
+			strings.Contains(xmlDesc, `source network="`+networkName+`"`) {
+			return ErrNetworkInUse
+		}
+	}
+	return nil
 }
 
 // subnetToIP extracts the network address from CIDR notation (e.g. "192.168.100.0/24" -> "192.168.100.0")

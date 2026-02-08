@@ -16,6 +16,8 @@ type mockNetworkService struct {
 	listNetworks        func(ctx context.Context) ([]service.NetworkInfo, error)
 	createNATNetwork    func(ctx context.Context, req service.CreateNATNetworkRequest) (*service.NetworkInfo, error)
 	createBridgeNetwork func(ctx context.Context, req service.CreateBridgeNetworkRequest) (*service.NetworkInfo, error)
+	deleteNetwork       func(ctx context.Context, name string) error
+	getDHCPLeases       func(ctx context.Context, name string) ([]service.DHCPLease, error)
 }
 
 func (m *mockNetworkService) ListNetworks(ctx context.Context) ([]service.NetworkInfo, error) {
@@ -28,6 +30,14 @@ func (m *mockNetworkService) CreateNATNetwork(ctx context.Context, req service.C
 
 func (m *mockNetworkService) CreateBridgeNetwork(ctx context.Context, req service.CreateBridgeNetworkRequest) (*service.NetworkInfo, error) {
 	return m.createBridgeNetwork(ctx, req)
+}
+
+func (m *mockNetworkService) DeleteNetwork(ctx context.Context, name string) error {
+	return m.deleteNetwork(ctx, name)
+}
+
+func (m *mockNetworkService) GetDHCPLeases(ctx context.Context, name string) ([]service.DHCPLease, error) {
+	return m.getDHCPLeases(ctx, name)
 }
 
 func TestListNetworks_handler_success(t *testing.T) {
@@ -218,5 +228,118 @@ func TestCreateNetwork_handler_invalidBody(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+}
+
+func TestDeleteNetwork_handler_success(t *testing.T) {
+	t.Parallel()
+	mock := &mockNetworkService{
+		deleteNetwork: func(ctx context.Context, name string) error {
+			return nil
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddNetworkRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/networks/default", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+}
+
+func TestDeleteNetwork_handler_notFound(t *testing.T) {
+	t.Parallel()
+	mock := &mockNetworkService{
+		deleteNetwork: func(ctx context.Context, name string) error {
+			return service.ErrNetworkNotFound
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddNetworkRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/networks/missing", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected status %d, got %d", http.StatusNotFound, rec.Code)
+	}
+}
+
+func TestDeleteNetwork_handler_inUse(t *testing.T) {
+	t.Parallel()
+	mock := &mockNetworkService{
+		deleteNetwork: func(ctx context.Context, name string) error {
+			return service.ErrNetworkInUse
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddNetworkRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/networks/default", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Errorf("expected status %d, got %d", http.StatusConflict, rec.Code)
+	}
+}
+
+func TestGetDHCPLeases_handler_success(t *testing.T) {
+	t.Parallel()
+	mock := &mockNetworkService{
+		getDHCPLeases: func(ctx context.Context, name string) ([]service.DHCPLease, error) {
+			return []service.DHCPLease{
+				{IP: "192.168.122.100", MAC: "aa:bb:cc:dd:ee:ff", Hostname: "myhost"},
+			}, nil
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddNetworkRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/networks/default/leases", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	var leases []service.DHCPLease
+	if err := json.NewDecoder(rec.Body).Decode(&leases); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if len(leases) != 1 {
+		t.Fatalf("expected 1 lease, got %d", len(leases))
+	}
+	if leases[0].IP != "192.168.122.100" {
+		t.Errorf("expected IP 192.168.122.100, got %q", leases[0].IP)
+	}
+}
+
+func TestGetDHCPLeases_handler_notFound(t *testing.T) {
+	t.Parallel()
+	mock := &mockNetworkService{
+		getDHCPLeases: func(ctx context.Context, name string) ([]service.DHCPLease, error) {
+			return nil, service.ErrNetworkNotFound
+		},
+	}
+
+	mux := http.NewServeMux()
+	AddNetworkRoute(mux, mock)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/networks/missing/leases", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected status %d, got %d", http.StatusNotFound, rec.Code)
 	}
 }
