@@ -9,14 +9,14 @@ import (
 )
 
 type mockLibvirt struct {
-	nodeInfo       func() ([32]int8, uint64, int32, int32, int32, int32, int32, int32, error)
-	freeMemory     func() (uint64, error)
-	libVersion     func() (uint64, error)
-	hvVersion      func() (uint64, error)
-	capabilities   func() (string, error)
-	listPools      func(int32) ([]string, error)
-	lookupPool     func(string) (golibvirt.StoragePool, error)
-	getPoolInfo    func(golibvirt.StoragePool) (uint8, uint64, uint64, uint64, error)
+	nodeInfo     func() ([32]int8, uint64, int32, int32, int32, int32, int32, int32, error)
+	freeMemory   func() (uint64, error)
+	libVersion   func() (uint64, error)
+	hvVersion    func() (uint64, error)
+	capabilities func() (string, error)
+	listPools    func(int32) ([]string, error)
+	lookupPool   func(string) (golibvirt.StoragePool, error)
+	getPoolInfo  func(golibvirt.StoragePool) (uint8, uint64, uint64, uint64, error)
 }
 
 func (m *mockLibvirt) NodeGetInfo() ([32]int8, uint64, int32, int32, int32, int32, int32, int32, error) {

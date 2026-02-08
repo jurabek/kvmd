@@ -153,14 +153,14 @@ func buildDisks(spec VMSpec) []diskXMLDef {
 // XML definition structs for marshaling libvirt domain XML.
 
 type domainXMLDef struct {
-	XMLName  xml.Name         `xml:"domain"`
-	Type     string           `xml:"type,attr"`
-	Name     string           `xml:"name"`
-	Memory   memoryXMLDef     `xml:"memory"`
-	VCPU     vcpuXMLDef       `xml:"vcpu"`
-	OS       osXMLDef         `xml:"os"`
-	Features *featuresXMLDef  `xml:"features,omitempty"`
-	Devices  devicesXMLDef    `xml:"devices"`
+	XMLName  xml.Name        `xml:"domain"`
+	Type     string          `xml:"type,attr"`
+	Name     string          `xml:"name"`
+	Memory   memoryXMLDef    `xml:"memory"`
+	VCPU     vcpuXMLDef      `xml:"vcpu"`
+	OS       osXMLDef        `xml:"os"`
+	Features *featuresXMLDef `xml:"features,omitempty"`
+	Devices  devicesXMLDef   `xml:"devices"`
 }
 
 type memoryXMLDef struct {
@@ -208,11 +208,11 @@ type featuresXMLDef struct {
 type emptyXMLDef struct{}
 
 type devicesXMLDef struct {
-	Emulator   string           `xml:"emulator"`
-	Disks      []diskXMLDef     `xml:"disk"`
+	Emulator   string            `xml:"emulator"`
+	Disks      []diskXMLDef      `xml:"disk"`
 	Interfaces []interfaceXMLDef `xml:"interface"`
-	Graphics   []gfxXMLDef      `xml:"graphics"`
-	Console    *consoleXMLDef   `xml:"console,omitempty"`
+	Graphics   []gfxXMLDef       `xml:"graphics"`
+	Console    *consoleXMLDef    `xml:"console,omitempty"`
 }
 
 type diskXMLDef struct {
@@ -239,9 +239,9 @@ type diskTargetXMLDef struct {
 }
 
 type interfaceXMLDef struct {
-	Type   string          `xml:"type,attr"`
-	Source ifSourceXMLDef  `xml:"source"`
-	Model  ifModelXMLDef   `xml:"model"`
+	Type   string         `xml:"type,attr"`
+	Source ifSourceXMLDef `xml:"source"`
+	Model  ifModelXMLDef  `xml:"model"`
 }
 
 type ifSourceXMLDef struct {
