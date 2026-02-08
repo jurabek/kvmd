@@ -531,3 +531,18 @@ Started: Sat Feb  7 11:54:43 PM CET 2026
   - Gauge component: percentage = Math.round((value/max) * 100), width = percentage%
   - Color-coded storage usage: >80% red, >60% yellow, else green
 ---
+
+## 2026-02-08 14:12:34 - US-033
+- Created TopBar component with live CPU and RAM usage display
+- TopBar polls GET /api/host every 5 seconds using setInterval
+- Shows CPU cores, CPU model, RAM usage percentage with color coding (green/yellow/red)
+- Layout updated to fetch initial hostInfo and pass to TopBar
+- TopBar positioned sticky at top with z-10 for visibility during scroll
+- Files changed: web/src/components/TopBar.tsx, web/src/components/Layout.tsx, internal/static/web/
+- **Learnings for future iterations:**
+  - Use sticky positioning for top bar so it stays visible during scroll
+  - Store hostInfo in Layout state to share with TopBar and avoid duplicate API calls
+  - TopBar polls independently with its own useEffect for 5-second updates
+  - Color-coded RAM: >80% red, >60% yellow, else green for quick visual feedback
+  - Skeleton loading state with animate-pulse for better UX while initial data loads
+---
